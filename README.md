@@ -52,7 +52,7 @@ jobs:
 
 | input | default | |
 | --- | --- | --- |
-| `token` | `github.token` | Reads the pull request, writes its description, labels and comments. Reading team members needs a token that can read the organization's teams. |
+| `token` | `github.token` | Reads the pull request, writes its description, labels and comments. To know who is in a team, it also needs to read the organization's teams: see [Team members](#team-members). |
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
 | `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request, or every open one for `workflow_dispatch` and `schedule`. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
@@ -72,10 +72,17 @@ pr_description:        # the map in the description
 comment:               # the map in a comment of its own (both may be on)
   enabled: false
   bump: false          # repost a changed map so it stays the latest comment (notifies watchers)
-teams:                 # members, for tokens that cannot read the org's teams
+teams:                 # team members, when the token cannot read them: see Team members below
   "@acme/security": [sam, noor]
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
   "@acme/security": 2
+```
+
+The status pills, glyphs and file icon need no config: they are pictures from this repository's
+`assets/glyphs`, at the version your workflow uses. Set these only to change them, or when readers
+cannot load those pictures (a private copy of the action):
+
+```yaml
 glyphs:                # emoji, or image URLs (shown 16px high)
   approved: 🟢          # every owner group approved: a pull request's column, the summary
   group_approved: ✅    # one owner group approved: the stack grid's cells, the notes
@@ -83,14 +90,42 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   stale: 🟠
   needs_review: ⚪
   merged: 🟣          # a merged pull request in a stack
-pills:                 # status pills: an image URL, or {light, dark} URLs
+pills:                 # status pills: an image URL, or {light, dark} URLs; without them, glyph and word
   stale: { light: "https://example.com/stale-light.svg", dark: "https://example.com/stale-dark.svg" }
 file_icon: "https://example.com/file.svg"   # a small image before each file name
 ```
 
-The glyphs, pills and file icon default to images in this repository's `assets/glyphs`, at the
-version your workflow uses. Without them (for example, a private copy of the action that readers
-cannot load images from) set your own, or emoji.
+### Team members
+
+CODEOWNERS names teams (`@acme/security`), not the people in them. To say who can review
+("needs review from `@sam` or `@noor`"), to mention the one person left who can approve, and to
+count an approval from a member who was not asked through the team, turfwar has to know each
+team's members. The default `GITHUB_TOKEN` cannot read an organization's teams, so:
+
+- **Recommended: a GitHub App token.** Create a GitHub App with *Organization → Members: read*,
+  *Repository → Pull requests: write, Issues: write, Contents: read* (*write* with `image-branch`),
+  install it on the repository, and pass its token:
+
+  ```yaml
+      steps:
+        - uses: actions/create-github-app-token@v3
+          id: app
+          with:
+            client-id: ${{ vars.TURFWAR_APP_CLIENT_ID }}
+            private-key: ${{ secrets.TURFWAR_APP_PRIVATE_KEY }}
+        - uses: veracioux/turfwar@v0
+          with:
+            token: ${{ steps.app.outputs.token }}
+  ```
+
+  The map, labels and comments are then written by the app's bot instead of `github-actions[bot]`.
+- **Fallback: list them under `teams:`** in the config. It works with the default token but has to
+  be kept in step with the organization by hand. When the token can read a team, the organization
+  wins over the config.
+
+Without either, groups owned by a team say only "needs review", nobody is mentioned, and an
+approval counts when GitHub records it as made for the team (the usual case when the team was
+asked to review). The map notes which teams it could not read.
 
 ### How it decides
 
