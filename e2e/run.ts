@@ -369,8 +369,7 @@ jobs:
     expectThat(`#${core}: ${TEAM} partly approved, 1 of 2`, status(coreState, TEAM)?.kind === 'part' && status(coreState, TEAM)?.have === 1);
     expectThat(`#${core}: needs:${USER} label removed, needs:security kept`, JSON.stringify(labels(corePull)) === JSON.stringify(['needs:security']), JSON.stringify(labels(corePull)));
     const notes = await comments(core);
-    expectThat(`#${core}: one change note`, notes.length === 1, String(notes.length));
-    expectThat('the note names the change', notes[0]?.includes(`Approved · <samp><span>@</span>${USER}</samp>`) ?? false, notes[0] ?? '');
+    expectThat(`#${core}: no comment for an approval`, notes.length === 0, String(notes.length));
     const wiringPull = await getPull(wiring);
     expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
   }
@@ -402,6 +401,8 @@ jobs:
     expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
     expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
     expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
+    const staleNotes = await comments(core);
+    expectThat(`#${core}: one comment, for the approval that went stale`, staleNotes.length === 1 && (staleNotes[0]?.includes('no longer cover') ?? false), staleNotes.join('\n---\n'));
     expectThat(`#${wiring}: approval carried over the restack`, status(readState((await getPull(wiring)).body), `@${USER}`)?.kind === 'ok');
   }
 

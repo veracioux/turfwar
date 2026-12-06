@@ -310,7 +310,11 @@ async function refreshStack(
 
     const previous = readState(pull.body);
     if (config.notes && previous) {
-      const changes = transitions(previous.statuses as Record<string, GroupStatus>, statuses);
+      // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
+      // approval that no longer covers the files: that is the only change worth a comment.
+      const changes = transitions(previous.statuses as Record<string, GroupStatus>, statuses).filter(
+        (change) => change.to?.kind === 'stale' && change.from?.kind !== 'stale',
+      );
       if (changes.length > 0) outcome.noteText = renderNote(model, changes, config);
     }
     const wantedLabels = labelsFor(model, config);

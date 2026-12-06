@@ -12,7 +12,7 @@ A GitHub Action that keeps a **code-owner review map** in each pull request's de
   byte-identical after it;
 - a `needs:<team>` label per group that still owes a review, so a search like
   `is:open label:needs:payments` is a team's queue;
-- a short comment whenever a group's status changes.
+- a short comment when an approval goes stale (GitHub's timeline already shows approvals).
 
 It is advisory: merging is still gated by CODEOWNERS and branch protection. A failure is a warning,
 never a failed check.
@@ -63,7 +63,7 @@ jobs:
 # .github/turfwar.yml — every key is optional
 labels: teams          # teams | all | none
 label_prefix: "needs:"
-notes: true            # comment when a group's status changes
+notes: true            # comment when an approval goes stale
 teams:                 # members, for tokens that cannot read the org's teams
   "@acme/security": [sam, noor]
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule

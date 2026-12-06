@@ -369,11 +369,7 @@ export function differsMeaningfully(a: string | null, b: string): boolean {
 
 export function renderNote(model: PrModel, changes: readonly Transition[], config: Config): string {
   const groups = new Map(model.groups.map((group) => [group.key, group]));
-  const isEveryGroupApproved = model.groups.length > 0 && model.groups.every((group) => group.kind === 'ok');
-  const headline = isEveryGroupApproved
-    ? `${glyph(config, 'ok')} **Every owner group approved**`
-    : '**Owner review status changed**';
-  const lines = [NOTE_MARKER, headline, ''];
+  const lines = [NOTE_MARKER, `**${changes.length === 1 ? 'An approval no longer covers' : 'Approvals no longer cover'} the latest changes**`, ''];
   for (const change of changes) {
     const owners = ownerKeyHtml(change.key);
     const group = groups.get(change.key);

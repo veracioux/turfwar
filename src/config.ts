@@ -22,7 +22,7 @@ export interface Config {
   /** Which owner groups get a `needs:<name>` label while they owe a review. */
   labels: LabelMode;
   labelPrefix: string;
-  /** Post a short comment whenever an owner group's status changes. */
+  /** Post a short comment when an owner group's approval goes stale: something GitHub does not show. */
   notes: boolean;
   /** Team members, lower-case team key to logins: for tokens that cannot read the org's teams. */
   teams: Record<string, string[]>;

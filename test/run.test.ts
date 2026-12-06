@@ -89,15 +89,13 @@ describe('one pull request', () => {
     expect(github.writes.length).toBe(writesAfterFirst);
   });
 
-  it('on an approval: the group turns green, its label goes, and a note says what changed', async () => {
+  it('on an approval: the group turns green and its label goes, with no comment: GitHub shows approvals', async () => {
     const pull = singlePull();
     await refresh(github, [10], OPTIONS);
     pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
     expect(pull.labels.sort()).toEqual(['needs:platform', 'needs:security']);
-    const notes = github.writes.filter((write) => write.kind === 'comment');
-    expect(notes).toHaveLength(1);
-    expect(notes[0]?.kind === 'comment' && notes[0].body).toContain('Approved · <samp><span>@</span>acme/payments</samp>: approved by kim at HEAD');
+    expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
   });
 
   it('on a push: an approval stays where its files are untouched and goes stale where they changed', async () => {
