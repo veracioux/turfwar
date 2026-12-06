@@ -60,7 +60,10 @@ export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const GLYPH_LABEL: Record<GlyphName, string> = { ...KIND_LABEL, merged: 'Merged' };
+const GLYPH_LABEL: Record<GlyphName, string> = { ...KIND_LABEL, groupOk: 'Approved', merged: 'Merged' };
+
+/** One owner group's status: an approval is the outline thumb, leaving the solid one to a whole pull request. */
+const groupGlyph = (config: Config, kind: Kind) => glyph(config, kind === 'ok' ? 'groupOk' : kind);
 
 export function glyph(config: Config, name: GlyphName): string {
   const value = config.glyphs[name];
@@ -231,14 +234,14 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
     const cells = entries.map((entry) => {
       const status = entry.statuses[key];
       if (!status) return '—';
-      return status.kind === 'part' ? `${glyph(config, 'part')} ${status.have}/${status.need}` : glyph(config, status.kind);
+      return status.kind === 'part' ? `${glyph(config, 'part')} ${status.have}/${status.need}` : groupGlyph(config, status.kind);
     });
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(' | ')} |`);
   }
   lines.push(
     '',
-    `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review${entries.some((entry) => entry.state === 'merged') ? ` · ${glyph(config, 'merged')} merged` : ''} · — no files for that owner</sub>`,
+    `<sub>${glyph(config, 'ok')} every group approved · ${glyph(config, 'groupOk')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review${entries.some((entry) => entry.state === 'merged') ? ` · ${glyph(config, 'merged')} merged` : ''} · — no files for that owner</sub>`,
   );
   return lines.join('\n');
 }
@@ -333,7 +336,7 @@ export function renderNote(model: PrModel, changes: readonly Transition[], confi
       const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
       if (changed.length > 0) text += `: ${changed.join(', ')}`;
     }
-    lines.push(`- ${glyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
+    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
   }
   lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
   return lines.join('\n');

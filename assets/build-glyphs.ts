@@ -80,7 +80,11 @@ const FILE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16
 
 const out = join(import.meta.dir, 'glyphs');
 mkdirSync(out, { recursive: true });
-const files: Record<string, string> = { 'file.svg': FILE_ICON, 'merged.svg': MERGED };
+// One owner group's approval: the approved thumb in outline, so the solid one keeps meaning
+// "every group approved".
+const GROUP_APPROVED = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">${icon('partly-approved', '#2ea043')}</svg>\n`;
+
+const files: Record<string, string> = { 'file.svg': FILE_ICON, 'merged.svg': MERGED, 'group-approved.svg': GROUP_APPROVED };
 for (const kind of Object.keys(LABEL) as Kind[]) {
   files[`${kind}.svg`] = glyph(kind);
   files[`pill-${kind}-light.svg`] = pill(kind, 'light');

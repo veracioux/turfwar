@@ -3,8 +3,11 @@ import type { Kind } from './model.js';
 
 export type LabelMode = 'teams' | 'all' | 'none';
 
-/** A status, or a merged pull request in a stack's grid. */
-export type GlyphName = Kind | 'merged';
+/**
+ * A status, `groupOk` for one owner group's approval (`ok` marks a whole pull request approved),
+ * or a merged pull request in a stack's grid.
+ */
+export type GlyphName = Kind | 'groupOk' | 'merged';
 
 /** What marks each status: an emoji, or the URL of an image (shown 16px high). */
 export type Glyphs = Record<GlyphName, string>;
@@ -32,7 +35,7 @@ export interface Config {
   fileIcon: string | null;
 }
 
-export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪', merged: '🟣' };
+export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', groupOk: '✅', part: '🟡', stale: '🟠', wait: '⚪', merged: '🟣' };
 
 /**
  * Defaults, with the images served from where the action itself lives (`assets/glyphs/` at the
@@ -50,6 +53,7 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
       stale: image('stale'),
       wait: image('needs-review'),
       merged: image('merged'),
+      groupOk: image('group-approved'),
     },
     pills: { ok: pill('approved'), part: pill('partly-approved'), stale: pill('stale'), wait: pill('needs-review') },
     fileIcon: image('file'),
@@ -166,7 +170,7 @@ const PILL_NAMES: Record<string, Kind> = {
   needs_review: 'wait',
 };
 
-const GLYPH_NAMES: Record<string, GlyphName> = { ...PILL_NAMES, merged: 'merged' };
+const GLYPH_NAMES: Record<string, GlyphName> = { ...PILL_NAMES, group_approved: 'groupOk', merged: 'merged' };
 
 /** Approvals a group needs: its own entry, else the most any of its owners asks for, else 1. */
 export function requiredApprovals(config: Config, groupKey: string): number {

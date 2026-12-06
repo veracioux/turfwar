@@ -68,7 +68,8 @@ teams:                 # members, for tokens that cannot read the org's teams
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
   "@acme/security": 2
 glyphs:                # emoji, or image URLs (shown 16px high)
-  approved: 🟢
+  approved: 🟢          # every owner group approved: a pull request's column, the summary
+  group_approved: ✅    # one owner group approved: the stack grid's cells, the notes
   partly_approved: 🟡
   stale: 🟠
   needs_review: ⚪

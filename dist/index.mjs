@@ -7341,7 +7341,7 @@ var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
 // src/config.ts
-var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪", merged: "\uD83D\uDFE3" };
+var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", groupOk: "✅", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪", merged: "\uD83D\uDFE3" };
 function defaultConfig(assetBaseUrl) {
   if (!assetBaseUrl)
     return DEFAULT_CONFIG;
@@ -7354,7 +7354,8 @@ function defaultConfig(assetBaseUrl) {
       part: image("partly-approved"),
       stale: image("stale"),
       wait: image("needs-review"),
-      merged: image("merged")
+      merged: image("merged"),
+      groupOk: image("group-approved")
     },
     pills: { ok: pill("approved"), part: pill("partly-approved"), stale: pill("stale"), wait: pill("needs-review") },
     fileIcon: image("file")
@@ -7478,7 +7479,7 @@ var PILL_NAMES = {
   stale: "stale",
   needs_review: "wait"
 };
-var GLYPH_NAMES = { ...PILL_NAMES, merged: "merged" };
+var GLYPH_NAMES = { ...PILL_NAMES, group_approved: "groupOk", merged: "merged" };
 function requiredApprovals(config, groupKey) {
   const own = config.require[groupKey.toLowerCase()];
   if (own)
@@ -7651,7 +7652,8 @@ var LEVEL_KIND = { full: "ok", part: "part", none: "wait" };
 function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-var GLYPH_LABEL = { ...KIND_LABEL, merged: "Merged" };
+var GLYPH_LABEL = { ...KIND_LABEL, groupOk: "Approved", merged: "Merged" };
+var groupGlyph = (config, kind) => glyph(config, kind === "ok" ? "groupOk" : kind);
 function glyph(config, name) {
   const value = config.glyphs[name];
   return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${GLYPH_LABEL[name]}" height="16" align="absmiddle">` : value;
@@ -7779,12 +7781,12 @@ function stackSection(model, entries, context) {
       const status = entry.statuses[key];
       if (!status)
         return "—";
-      return status.kind === "part" ? `${glyph(config, "part")} ${status.have}/${status.need}` : glyph(config, status.kind);
+      return status.kind === "part" ? `${glyph(config, "part")} ${status.have}/${status.need}` : groupGlyph(config, status.kind);
     });
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(" | ")} |`);
   }
-  lines.push("", `<sub>${glyph(config, "ok")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review${entries.some((entry) => entry.state === "merged") ? ` · ${glyph(config, "merged")} merged` : ""} · — no files for that owner</sub>`);
+  lines.push("", `<sub>${glyph(config, "ok")} every group approved · ${glyph(config, "groupOk")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review${entries.some((entry) => entry.state === "merged") ? ` · ${glyph(config, "merged")} merged` : ""} · — no files for that owner</sub>`);
   return lines.join(`
 `);
 }
@@ -7870,7 +7872,7 @@ function renderNote(model, changes, config) {
       if (changed.length > 0)
         text += `: ${changed.join(", ")}`;
     }
-    lines.push(`- ${glyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
+    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
   }
   lines.push("", `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
   return lines.join(`

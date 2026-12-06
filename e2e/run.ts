@@ -227,7 +227,7 @@ async function main(): Promise<void> {
   const images = assets
     ? [
         'glyphs:',
-        ...['approved', 'partly-approved', 'stale', 'needs-review', 'merged'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
+        ...['approved', 'group-approved', 'partly-approved', 'stale', 'needs-review', 'merged'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
         'pills:',
         ...['approved', 'partly-approved', 'stale', 'needs-review'].flatMap((name) => [
           `  ${name.replace('-', '_')}:`,

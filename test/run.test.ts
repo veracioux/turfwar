@@ -261,7 +261,7 @@ describe('a stack', () => {
     ] as const)
       pull.reviews.push({ user, state: 'APPROVED', commitId: commit, submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [101], OPTIONS);
-    expect(core.body).toContain('ready to merge');
+    expect(core.body).toContain('🟢 ready to merge');
     expect(core.body).toContain('> [!TIP]\n> Every owner group has approved the current head.');
     expect(core.body).toContain('#### This PR · 1st (#101)\n\n');
 
@@ -273,6 +273,8 @@ describe('a stack', () => {
     expect(wiring.body).toContain('| 🟣 [1st (#101)](https://github.com/acme/shop/pull/101 "Token bucket core") |');
     expect(wiring.body).toContain('🟣 merged · — no files');
     expect(wiring.body).not.toContain('· merged |');
+    // A group's approval is the outline thumb; the solid one means a whole pull request.
+    expect(wiring.body).toContain('| <samp><span>@</span>acme/platform</samp> | ✅ | — | — |');
     expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
   });
 });
