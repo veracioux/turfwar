@@ -414,11 +414,32 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
 }
 
 /** Put the map into a description, replacing an earlier one and leaving the author's text alone. */
-export function spliceMap(body: string | null, block: string): string {
+/**
+ * The description with the map at its top or bottom. A map already there is replaced in place, and
+ * so is one the author moved into the middle of their text; one at the other end (the config
+ * changed) moves.
+ */
+export function spliceMap(body: string | null, block: string, where: 'top' | 'bottom' = 'bottom'): string {
   const text = body ?? '';
-  if (BLOCK_PATTERN.test(text)) return text.replace(BLOCK_PATTERN, () => block);
-  return text.trim() ? `${text.trimEnd()}\n\n${block}` : block;
+  const existing = text.match(BLOCK_PATTERN);
+  if (existing) {
+    const isFirst = text.slice(0, existing.index).trim() === '';
+    const isLast = text.slice((existing.index ?? 0) + existing[0].length).trim() === '';
+    const isAtOtherEnd = where === 'top' ? isLast && !isFirst : isFirst && !isLast;
+    if (!isAtOtherEnd) return text.replace(BLOCK_PATTERN, () => block);
+  }
+  const rest = removeMap(text).trim();
+  if (!rest) return block;
+  return where === 'top' ? `${block}\n\n${rest}` : `${rest}\n\n${block}`;
 }
+
+/** A description with the map taken out: what is left when the map moves to a comment. */
+export function removeMap(body: string): string {
+  return body.replace(BLOCK_PATTERN, '').trimEnd();
+}
+
+/** Whether a description or comment holds a map. */
+export const holdsMap = (text: string | null | undefined): boolean => BLOCK_PATTERN.test(text ?? '');
 
 export function readState(body: string | null): MapState | null {
   const block = body?.match(BLOCK_PATTERN)?.[0];
@@ -441,7 +462,8 @@ export function differsMeaningfully(a: string | null, b: string): boolean {
 export const noteMark = (head: string, groupKey: string) => `<!-- turfwar:note ${head} ${groupKey.replace(/--/g, '-\\u002d')} -->`;
 
 /** A comment for the owner groups whose approvals no longer cover the head; marked so it is posted once. */
-export function renderNote(model: PrModel, staleGroups: readonly GroupView[], config: Config): string {
+/** `mapIs`: where the reader finds the map from the note: `in the description`, `in the comment above`. */
+export function renderNote(model: PrModel, staleGroups: readonly GroupView[], config: Config, mapIs: string): string {
   const marks = staleGroups.map((group) => noteMark(model.headSha, group.key));
   const lines = [NOTE_MARKER, ...marks, `**${staleGroups.length === 1 ? 'An approval no longer covers' : 'Approvals no longer cover'} the latest changes**`, ''];
   for (const group of staleGroups) {
@@ -450,6 +472,6 @@ export function renderNote(model: PrModel, staleGroups: readonly GroupView[], co
     if (changed.length > 0) text += `: ${changed.join(', ')}`;
     lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${escapeHtml(text)}`);
   }
-  lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
+  lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is ${mapIs}</sub>`);
   return lines.join('\n');
 }

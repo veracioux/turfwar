@@ -2,7 +2,7 @@
  * An in-memory GitHub for the run tests: pull requests, file contents, blobs and comparisons as
  * plain data, and a log of every write.
  */
-import type { GitHub, OpenPull, PullInfo, ReviewsAndThreads } from '../src/github.js';
+import type { GitHub, IssueComment, OpenPull, PullInfo, ReviewsAndThreads } from '../src/github.js';
 import { GitHubError } from '../src/github.js';
 import type { LineStats, PrFile, Review } from '../src/model.js';
 
@@ -19,6 +19,8 @@ export type Write =
   | { kind: 'addLabels'; number: number; labels: string[] }
   | { kind: 'removeLabel'; number: number; label: string }
   | { kind: 'comment'; number: number; body: string }
+  | { kind: 'deleteComment'; number: number; id: number }
+  | { kind: 'editComment'; number: number; id: number; body: string }
   | { kind: 'branch'; branch: string; files: string[] };
 
 export class FakeGitHub implements GitHub {
@@ -32,6 +34,9 @@ export class FakeGitHub implements GitHub {
   /** Every file path at a ref, for path labels; a ref missing here lists as too large. */
   readonly treePaths = new Map<string, string[]>();
   readonly writes: Write[] = [];
+  /** Comments per pull request, oldest first. */
+  readonly comments = new Map<number, IssueComment[]>();
+  private nextCommentId = 1;
   /** Make the next write to a pull request fail with this status. */
   refuseWritesWith: number | null = null;
   /** Make pushes to a branch fail with this status. */
@@ -135,15 +140,39 @@ export class FakeGitHub implements GitHub {
 
   async createComment(number: number, body: string): Promise<void> {
     this.guardWrite();
+    this.comments.set(number, [...(this.comments.get(number) ?? []), { id: this.nextCommentId++, body }]);
     this.writes.push({ kind: 'comment', number, body });
+  }
+
+  async updateComment(id: number, body: string): Promise<void> {
+    this.guardWrite();
+    for (const [number, comments] of this.comments) {
+      const comment = comments.find((candidate) => candidate.id === id);
+      if (!comment) continue;
+      comment.body = body;
+      this.writes.push({ kind: 'editComment', number, id, body });
+      return;
+    }
+    throw new GitHubError(404, `no comment ${id}`);
+  }
+
+  async deleteComment(id: number): Promise<void> {
+    this.guardWrite();
+    for (const [number, comments] of this.comments) {
+      if (!comments.some((comment) => comment.id === id)) continue;
+      this.comments.set(number, comments.filter((comment) => comment.id !== id));
+      this.writes.push({ kind: 'deleteComment', number, id });
+      return;
+    }
+    throw new GitHubError(404, `no comment ${id}`);
   }
 
   async listTreePaths(ref: string): Promise<string[] | null> {
     return this.treePaths.get(ref) ?? null;
   }
 
-  async listRecentComments(number: number): Promise<string[]> {
-    return this.writes.filter((write) => write.kind === 'comment' && write.number === number).map((write) => (write.kind === 'comment' ? write.body : ''));
+  async listComments(number: number): Promise<IssueComment[]> {
+    return [...(this.comments.get(number) ?? [])];
   }
 
   async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {

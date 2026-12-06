@@ -30,6 +30,11 @@ export interface ReviewsAndThreads {
   firstUnresolvedUrlByPath: Record<string, string>;
 }
 
+export interface IssueComment {
+  id: number;
+  body: string;
+}
+
 export interface GitHub {
   getPull(number: number): Promise<PullInfo>;
   listPullFiles(number: number): Promise<PrFile[]>;
@@ -51,8 +56,10 @@ export interface GitHub {
   createComment(number: number, body: string): Promise<void>;
   /** Every file path in the tree at a ref, or null when the tree is too large to list whole. */
   listTreePaths(ref: string): Promise<string[] | null>;
-  /** The bodies of a pull request's most recent comments, up to a hundred. */
-  listRecentComments(number: number): Promise<string[]>;
+  /** A pull request's comments, oldest first. */
+  listComments(number: number): Promise<IssueComment[]>;
+  updateComment(id: number, body: string): Promise<void>;
+  deleteComment(id: number): Promise<void>;
   /** A branch's head commit and its tree, or null when the branch does not exist. */
   getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null>;
   /** The names at the top of a tree. */
@@ -337,9 +344,17 @@ export class HttpGitHub implements GitHub {
     }
   }
 
-  async listRecentComments(number: number): Promise<string[]> {
-    const comments = await this.rest<{ body: string | null }[]>(`/issues/${number}/comments?per_page=100&sort=created&direction=desc`);
-    return comments.map((comment) => comment.body ?? '');
+  async listComments(number: number): Promise<IssueComment[]> {
+    const comments = await this.paginate<{ id: number; body: string | null }>(this.repoUrl(`/issues/${number}/comments`));
+    return comments.map((comment) => ({ id: comment.id, body: comment.body ?? '' }));
+  }
+
+  async updateComment(id: number, body: string): Promise<void> {
+    await this.rest(`/issues/comments/${id}`, { method: 'PATCH', body: { body } });
+  }
+
+  async deleteComment(id: number): Promise<void> {
+    await this.rest(`/issues/comments/${id}`, { method: 'DELETE' });
   }
 
   async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {

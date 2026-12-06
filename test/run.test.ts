@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 import { targetsFor } from '../src/main.js';
 import { readState } from '../src/render.js';
 import { type RunOptions, chainOf, refresh } from '../src/run.js';
+import type { IssueComment } from '../src/github.js';
 import { FakeGitHub } from './fake-github.js';
 
 const CODEOWNERS = [
@@ -295,44 +296,45 @@ describe('with an image branch', () => {
   });
 });
 
+function stackOfThree() {
+  repoWith('core', 'wiring');
+  const core = github.addPull({
+    number: 101,
+    title: 'Token bucket core',
+    headRef: 'core',
+    baseRef: 'main',
+    headSha: sha('c1'),
+    files: [
+      { path: 'pkg/bucket.go', additions: 96, deletions: 0 },
+      { path: 'config/secrets/redis.yaml', additions: 4, deletions: 0 },
+    ],
+  });
+  tree(sha('c1'), { 'pkg/bucket.go': 'b1', 'config/secrets/redis.yaml': 'r1' });
+  const wiring = github.addPull({
+    number: 102,
+    title: 'Wire it into checkout',
+    headRef: 'wiring',
+    baseRef: 'core',
+    headSha: sha('w1'),
+    files: [{ path: 'services/checkout/handler.go', additions: 18, deletions: 6 }],
+  });
+  tree(sha('w1'), { 'services/checkout/handler.go': 'h1' });
+  const docs = github.addPull({
+    number: 103,
+    title: 'Runbook',
+    headRef: 'docs',
+    baseRef: 'wiring',
+    headSha: sha('d1'),
+    files: [
+      { path: 'docs/runbook.md', additions: 22, deletions: 3 },
+      { path: 'services/checkout/handler.go', additions: 3, deletions: 1 },
+    ],
+  });
+  tree(sha('d1'), { 'docs/runbook.md': 'r1', 'services/checkout/handler.go': 'h9' });
+  return { core, wiring, docs };
+}
+
 describe('a stack', () => {
-  function stackOfThree() {
-    repoWith('core', 'wiring');
-    const core = github.addPull({
-      number: 101,
-      title: 'Token bucket core',
-      headRef: 'core',
-      baseRef: 'main',
-      headSha: sha('c1'),
-      files: [
-        { path: 'pkg/bucket.go', additions: 96, deletions: 0 },
-        { path: 'config/secrets/redis.yaml', additions: 4, deletions: 0 },
-      ],
-    });
-    tree(sha('c1'), { 'pkg/bucket.go': 'b1', 'config/secrets/redis.yaml': 'r1' });
-    const wiring = github.addPull({
-      number: 102,
-      title: 'Wire it into checkout',
-      headRef: 'wiring',
-      baseRef: 'core',
-      headSha: sha('w1'),
-      files: [{ path: 'services/checkout/handler.go', additions: 18, deletions: 6 }],
-    });
-    tree(sha('w1'), { 'services/checkout/handler.go': 'h1' });
-    const docs = github.addPull({
-      number: 103,
-      title: 'Runbook',
-      headRef: 'docs',
-      baseRef: 'wiring',
-      headSha: sha('d1'),
-      files: [
-        { path: 'docs/runbook.md', additions: 22, deletions: 3 },
-        { path: 'services/checkout/handler.go', additions: 3, deletions: 1 },
-      ],
-    });
-    tree(sha('d1'), { 'docs/runbook.md': 'r1', 'services/checkout/handler.go': 'h9' });
-    return { core, wiring, docs };
-  }
 
   it('finds the chain from any member', async () => {
     stackOfThree();
@@ -445,5 +447,97 @@ describe('which events refresh what', () => {
     ['push', {}, '', null],
   ] as const)('%s %o with pr=%s', (event, payload, prInput, expected) => {
     expect(targetsFor(event, payload as never, prInput)).toEqual(expected as never);
+  });
+});
+
+describe('with the map in a comment', () => {
+  const inComments = () => {
+    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] = `${CONFIG}\nplacement: comment\n`;
+  };
+  const mapComments = (number: number) => (github.comments.get(number) ?? []).filter((comment) => comment.body.includes('<!-- turfwar:start -->'));
+
+  it('posts the map as a comment and leaves the description alone', async () => {
+    const pull = singlePull();
+    inComments();
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toBe('Adds a token bucket.\n\nCloses #3.');
+    expect(mapComments(10)).toHaveLength(1);
+    expect(mapComments(10)[0]?.body).toContain('Code-owner review map');
+    expect(github.writes.some((write) => write.kind === 'body')).toBe(false);
+  });
+
+  it('edits the map comment in place when it changes: an edit notifies nobody', async () => {
+    const pull = singlePull();
+    inComments();
+    await refresh(github, [10], OPTIONS);
+    const [first] = mapComments(10);
+    await github.createComment(10, 'Looks good so far.');
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    github.writes.length = 0;
+    await refresh(github, [10], OPTIONS);
+    expect(mapComments(10)).toEqual([first as IssueComment]);
+    expect(first?.body).toContain('approved by kim at HEAD');
+    expect(github.writes.map((write) => write.kind)).toEqual(['editComment', 'removeLabel']);
+  });
+
+  it('with bump_comment, posts a changed map anew and deletes the old one, so it is always the latest comment', async () => {
+    const pull = singlePull();
+    inComments();
+    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] += 'bump_comment: true\n';
+    await refresh(github, [10], OPTIONS);
+    await github.createComment(10, 'Looks good so far.');
+    // Nothing changed: no new comment, however many runs.
+    github.writes.length = 0;
+    await refresh(github, [10], { ...OPTIONS, now: () => new Date('2026-12-06T13:00:00Z') });
+    expect(github.writes).toEqual([]);
+
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    const comments = github.comments.get(10) ?? [];
+    expect(mapComments(10)).toHaveLength(1);
+    expect(comments[comments.length - 1]).toBe(mapComments(10)[0]);
+    expect(comments[comments.length - 1]?.body).toContain('approved by kim at HEAD');
+    expect(github.writes.map((write) => write.kind)).toEqual(['comment', 'deleteComment', 'removeLabel']);
+  });
+
+  it('moves a map out of the description when the config moves it to a comment', async () => {
+    const pull = singlePull();
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('Code-owner review map');
+    inComments();
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toBe('Adds a token bucket.\n\nCloses #3.');
+    expect(mapComments(10)).toHaveLength(1);
+  });
+
+  it.each([
+    ['edited in place, stays above the note', '', 'in the comment above', [false, true]],
+    ['reposted with bump_comment, goes below it', 'bump_comment: true\n', 'in the comment below', [true, false]],
+  ] as const)('a stale note points to the map comment: %s', async (_name, extra, words, isNoteFirst) => {
+    const pull = singlePull();
+    inComments();
+    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] += extra;
+    pull.reviews.push({ user: 'ravi', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    pull.headSha = sha('a2');
+    pull.commits = [sha('a1'), sha('a2')];
+    tree(sha('a2'), { 'services/checkout/handler.go': 'h1', 'pkg/bucket.go': 'b2', 'config/secrets/redis.yaml': 'r1' });
+    await refresh(github, [10], OPTIONS);
+    const bodies = (github.comments.get(10) ?? []).map((comment) => comment.body);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.map((body) => body.includes('<!-- turfwar:note -->'))).toEqual([...isNoteFirst]);
+    expect(bodies.find((body) => body.includes('<!-- turfwar:note -->'))).toContain(`the full map is ${words}`);
+  });
+
+
+  it('remembers a merged pull request in the stack from its map comment', async () => {
+    const { core, wiring } = stackOfThree();
+    inComments();
+    await refresh(github, [101], OPTIONS);
+    core.state = 'closed';
+    core.isMerged = true;
+    wiring.baseRef = 'main';
+    await refresh(github, [102], OPTIONS);
+    expect(readState(mapComments(102)[0]?.body ?? null)?.stack).toEqual([101, 102, 103]);
   });
 });

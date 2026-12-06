@@ -1,6 +1,7 @@
 # turfwar
 
-A GitHub Action that keeps a **code-owner review map** in each pull request's description:
+A GitHub Action that keeps a **code-owner review map** in each pull request's description (or a
+comment, or both):
 
 - which files each owner group has to review, and where each group stands: approved, partly
   approved (fewer approvals than required), stale (its files changed since the approval), or
@@ -65,6 +66,8 @@ labels: teams          # teams | all | none
 label_prefix: "needs:"
 notes: true            # comment when an approval goes stale
 mention: true          # mention the one person who can still approve an owner group
+placement: [pr:bottom]  # pr:top or pr:bottom, and/or comment: where the map goes
+bump_comment: false    # repost a changed map comment so it stays the latest (notifies watchers)
 teams:                 # members, for tokens that cannot read the org's teams
   "@acme/security": [sam, noor]
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
@@ -93,8 +96,12 @@ glyphs:                # emoji, or image URLs (shown 16px high)
 - With `image-branch`, the images are named by content hash and committed to that branch through
   Git's data API (no checkout), before the description that links them is written. The branch
   only grows; delete it to start over, at the cost of older descriptions' images.
-- Reviewers are named without `@`, so updating the description notifies nobody. The description is
-  rewritten only when the map changed in more than its timestamp.
+- Reviewers are named without `@`, except the one person left who can approve an owner group
+  (`mention: false` turns that off). The map is rewritten only when it changed in more than its
+  timestamp.
+- In the description, the map sits between `<!-- turfwar:start -->` and `<!-- turfwar:end -->`; an
+  update replaces only what is between them. A map the author moved into the middle of their text
+  stays there.
 
 ## Develop
 

@@ -7163,9 +7163,15 @@ class HttpGitHub {
       throw error;
     }
   }
-  async listRecentComments(number) {
-    const comments = await this.rest(`/issues/${number}/comments?per_page=100&sort=created&direction=desc`);
-    return comments.map((comment) => comment.body ?? "");
+  async listComments(number) {
+    const comments = await this.paginate(this.repoUrl(`/issues/${number}/comments`));
+    return comments.map((comment) => ({ id: comment.id, body: comment.body ?? "" }));
+  }
+  async updateComment(id, body) {
+    await this.rest(`/issues/comments/${id}`, { method: "PATCH", body: { body } });
+  }
+  async deleteComment(id) {
+    await this.rest(`/issues/comments/${id}`, { method: "DELETE" });
   }
   async getBranchHead(branch) {
     try {
@@ -7401,6 +7407,21 @@ var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
 // src/config.ts
+var PLACES = ["pr:top", "pr:bottom", "comment"];
+function parsePlacement(value) {
+  const places = typeof value === "string" ? [value] : value;
+  const usage = "placement must list pr:top or pr:bottom, comment, or both: e.g. [pr:bottom, comment]";
+  if (!Array.isArray(places) || places.length === 0)
+    return usage;
+  if (!places.every((place) => PLACES.includes(place)))
+    return usage;
+  if (places.includes("pr:top") && places.includes("pr:bottom"))
+    return "placement takes pr:top or pr:bottom, not both";
+  return {
+    description: places.includes("pr:top") ? "top" : places.includes("pr:bottom") ? "bottom" : null,
+    comment: places.includes("comment")
+  };
+}
 var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", groupOk: "✅", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪", merged: "\uD83D\uDFE3" };
 function defaultConfig(assetBaseUrl) {
   if (!assetBaseUrl)
@@ -7424,6 +7445,8 @@ function defaultConfig(assetBaseUrl) {
 var DEFAULT_CONFIG = {
   labels: "teams",
   labelPrefix: "needs:",
+  placement: { description: "bottom", comment: false },
+  bumpComment: false,
   notes: true,
   mention: true,
   teams: {},
@@ -7458,6 +7481,20 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
         else
           warnings.push("labels must be teams, all or none");
         break;
+      case "bump_comment":
+        if (typeof value === "boolean")
+          config.bumpComment = value;
+        else
+          warnings.push("bump_comment must be true or false");
+        break;
+      case "placement": {
+        const placement = parsePlacement(value);
+        if (typeof placement === "string")
+          warnings.push(placement);
+        else
+          config.placement = placement;
+        break;
+      }
       case "label_prefix":
         if (typeof value === "string" && value)
           config.labelPrefix = value;
@@ -8431,14 +8468,29 @@ function renderMap(model, state, context) {
   return lines.join(`
 `);
 }
-function spliceMap(body, block) {
+function spliceMap(body, block, where = "bottom") {
   const text = body ?? "";
-  if (BLOCK_PATTERN.test(text))
-    return text.replace(BLOCK_PATTERN, () => block);
-  return text.trim() ? `${text.trimEnd()}
+  const existing = text.match(BLOCK_PATTERN);
+  if (existing) {
+    const isFirst = text.slice(0, existing.index).trim() === "";
+    const isLast = text.slice((existing.index ?? 0) + existing[0].length).trim() === "";
+    const isAtOtherEnd = where === "top" ? isLast && !isFirst : isFirst && !isLast;
+    if (!isAtOtherEnd)
+      return text.replace(BLOCK_PATTERN, () => block);
+  }
+  const rest = removeMap(text).trim();
+  if (!rest)
+    return block;
+  return where === "top" ? `${block}
 
-${block}` : block;
+${rest}` : `${rest}
+
+${block}`;
 }
+function removeMap(body) {
+  return body.replace(BLOCK_PATTERN, "").trimEnd();
+}
+var holdsMap = (text) => BLOCK_PATTERN.test(text ?? "");
 function readState(body) {
   const block = body?.match(BLOCK_PATTERN)?.[0];
   const json = block?.match(STATE_PATTERN)?.[1];
@@ -8455,7 +8507,7 @@ function differsMeaningfully(a, b) {
   return (a ?? "").replace(UPDATED_PATTERN, "") !== b.replace(UPDATED_PATTERN, "");
 }
 var noteMark = (head, groupKey) => `<!-- turfwar:note ${head} ${groupKey.replace(/--/g, "-\\u002d")} -->`;
-function renderNote(model, staleGroups, config) {
+function renderNote(model, staleGroups, config, mapIs) {
   const marks = staleGroups.map((group) => noteMark(model.headSha, group.key));
   const lines = [NOTE_MARKER, ...marks, `**${staleGroups.length === 1 ? "An approval no longer covers" : "Approvals no longer cover"} the latest changes**`, ""];
   for (const group of staleGroups) {
@@ -8465,7 +8517,7 @@ function renderNote(model, staleGroups, config) {
       text += `: ${changed.join(", ")}`;
     lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${escapeHtml(text)}`);
   }
-  lines.push("", `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
+  lines.push("", `<sub>At \`${shortSha(model.headSha)}\` · the full map is ${mapIs}</sub>`);
   return lines.join(`
 `);
 }
@@ -8638,9 +8690,18 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
   for (const member of chain)
     if (!pulls.has(member))
       pulls.set(member, await github.getPull(member));
+  const comments = new Map;
+  const commentsOf = (member) => {
+    let listed = comments.get(member);
+    if (!listed)
+      comments.set(member, listed = github.listComments(member));
+    return listed;
+  };
+  const mapCommentOf = async (member) => [...await commentsOf(member)].reverse().find((comment) => holdsMap(comment.body)) ?? null;
+  const previousState = async (pull) => holdsMap(pull.body) ? readState(pull.body) : readState((await mapCommentOf(pull.number))?.body ?? null);
   const rememberedNumbers = [];
   for (const member of chain) {
-    for (const earlier of readState(pulls.get(member)?.body ?? null)?.stack ?? [])
+    for (const earlier of (await previousState(pulls.get(member)))?.stack ?? [])
       if (!chain.includes(earlier) && !rememberedNumbers.includes(earlier))
         rememberedNumbers.push(earlier);
   }
@@ -8674,13 +8735,16 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
     models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
   }
-  const entries = stackNumbers.map((member) => {
+  const entries = [];
+  for (const member of stackNumbers) {
     const built = models.get(member);
-    if (built)
-      return { number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model) };
+    if (built) {
+      entries.push({ number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model) });
+      continue;
+    }
     const pull = mergedPulls.find((candidate) => candidate.number === member);
-    return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {} };
-  });
+    entries.push({ number: member, title: pull.title, state: "merged", statuses: (await previousState(pull))?.statuses ?? {} });
+  }
   const now = options.now();
   const renderAll = (images) => new Map(chain.map((member) => {
     const { model, config, fitPath } = models.get(member);
@@ -8714,15 +8778,16 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     const { model, config } = models.get(member);
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member);
-    const body = spliceMap(pull.body, mapMarkdown);
-    const outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
+    const body = spliceMap(pull.body, mapMarkdown, config.placement.description ?? "bottom");
+    const outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
     const staleGroups = model.groups.filter((group) => group.kind === "stale");
-    if (config.notes && notesFor.has(member) && readState(pull.body) && staleGroups.length > 0) {
-      const earlier = (await github.listRecentComments(member)).join(`
+    if (config.notes && notesFor.has(member) && await previousState(pull) && staleGroups.length > 0) {
+      const earlier = (await commentsOf(member)).map((comment) => comment.body).join(`
 `);
       const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
+      const mapIs = config.placement.description ? "in the description" : config.bumpComment || !await mapCommentOf(member) ? "in the comment below" : "in the comment above";
       if (unnoted.length > 0)
-        outcome.noteText = renderNote(model, unnoted, config);
+        outcome.noteText = renderNote(model, unnoted, config, mapIs);
     }
     const wantedLabels = labelsFor(model, config);
     const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));
@@ -8730,16 +8795,35 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     outcome.labelsRemoved = currentLabels.filter((label) => !wantedLabels.includes(label));
     if (!options.dryRun) {
       try {
-        if (differsMeaningfully(pull.body, body)) {
-          await github.updatePullBody(member, body);
-          outcome.isBodyUpdated = true;
+        if (outcome.noteText)
+          await github.createComment(member, outcome.noteText);
+        const { placement } = config;
+        const wantedBody = placement.description ? body : holdsMap(pull.body) ? removeMap(pull.body ?? "") : pull.body;
+        if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
+          await github.updatePullBody(member, wantedBody);
+          outcome.isMapWritten = true;
+        }
+        const mapComment = await mapCommentOf(member);
+        if (placement.comment) {
+          if (!mapComment) {
+            await github.createComment(member, mapMarkdown);
+            outcome.isMapWritten = true;
+          } else if (differsMeaningfully(mapComment.body, mapMarkdown)) {
+            if (config.bumpComment) {
+              await github.createComment(member, mapMarkdown);
+              await github.deleteComment(mapComment.id);
+            } else {
+              await github.updateComment(mapComment.id, mapMarkdown);
+            }
+            outcome.isMapWritten = true;
+          }
+        } else if (mapComment) {
+          await github.deleteComment(mapComment.id);
         }
         if (outcome.labelsAdded.length > 0)
           await github.addLabels(member, outcome.labelsAdded);
         for (const label of outcome.labelsRemoved)
           await github.removeLabel(member, label);
-        if (outcome.noteText)
-          await github.createComment(member, outcome.noteText);
       } catch (error) {
         options.log.warning(`#${member}: could not write to the pull request: ${String(error)}`);
       }
@@ -8813,7 +8897,7 @@ async function main() {
   });
   const summary = outcomes.map((outcome) => {
     const writes = [
-      outcome.isBodyUpdated ? "map updated" : "map unchanged",
+      outcome.isMapWritten ? "map updated" : "map unchanged",
       outcome.labelsAdded.length ? `labels added: ${outcome.labelsAdded.join(", ")}` : "",
       outcome.labelsRemoved.length ? `labels removed: ${outcome.labelsRemoved.join(", ")}` : "",
       outcome.noteText ? "note posted" : ""

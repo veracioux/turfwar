@@ -83,7 +83,7 @@ async function main(): Promise<void> {
 
   const summary = outcomes.map((outcome) => {
     const writes = [
-      outcome.isBodyUpdated ? 'map updated' : 'map unchanged',
+      outcome.isMapWritten ? 'map updated' : 'map unchanged',
       outcome.labelsAdded.length ? `labels added: ${outcome.labelsAdded.join(', ')}` : '',
       outcome.labelsRemoved.length ? `labels removed: ${outcome.labelsRemoved.join(', ')}` : '',
       outcome.noteText ? 'note posted' : '',

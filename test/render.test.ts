@@ -13,6 +13,13 @@ describe('spliceMap', () => {
     const body = `Intro\n\n${block('old')}\n\nOutro written after`;
     expect(spliceMap(body, block('new'))).toBe(`Intro\n\n${block('new')}\n\nOutro written after`);
   });
+  it('puts a new map at the top or the bottom, and moves one from the other end', () => {
+    expect(spliceMap('Intro', block('A'), 'top')).toBe(`${block('A')}\n\nIntro`);
+    expect(spliceMap('Intro', block('A'), 'bottom')).toBe(`Intro\n\n${block('A')}`);
+    expect(spliceMap(`Intro\n\n${block('old')}`, block('new'), 'top')).toBe(`${block('new')}\n\nIntro`);
+    expect(spliceMap(`${block('old')}\n\nIntro`, block('new'), 'bottom')).toBe(`Intro\n\n${block('new')}`);
+    expect(spliceMap(`${block('old')}\n\nIntro`, block('new'), 'top')).toBe(`${block('new')}\n\nIntro`);
+  });
   it('is the whole body when there was none', () => {
     expect(spliceMap(null, block('A'))).toBe(block('A'));
     expect(spliceMap('  \n', block('A'))).toBe(block('A'));

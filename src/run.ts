@@ -4,7 +4,7 @@
  */
 import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCodeowners } from './codeowners.js';
 import { type Config, defaultConfig, parseConfig, requiredApprovals } from './config.js';
-import type { GitHub, OpenPull, PullInfo } from './github.js';
+import type { GitHub, IssueComment, OpenPull, PullInfo } from './github.js';
 import { BranchImages, type ImageSink, branchRawUrl, publishImages } from './images.js';
 import { PATH_SUFFIX_DEPTH, type PathSuffixCounts, countPathSuffixes, pathLabeler } from './pathLabel.js';
 import {
@@ -16,7 +16,7 @@ import {
   buildModel,
   statusesOf,
 } from './model.js';
-import { FILE_LABEL_CHARS, type FitPath, fitFileLabel, type MapState, differsMeaningfully, noteMark, readState, renderMap, renderNote, spliceMap } from './render.js';
+import { FILE_LABEL_CHARS, type FitPath, fitFileLabel, type MapState, differsMeaningfully, holdsMap, noteMark, readState, removeMap, renderMap, renderNote, spliceMap } from './render.js';
 
 export interface Logger {
   info(message: string): void;
@@ -43,7 +43,7 @@ export interface RunOptions {
 
 export interface Outcome {
   number: number;
-  isBodyUpdated: boolean;
+  isMapWritten: boolean;
   labelsAdded: string[];
   labelsRemoved: string[];
   noteText: string | null;
@@ -241,10 +241,22 @@ async function refreshStack(
   const pulls = new Map<number, PullInfo>([[trigger.number, trigger]]);
   for (const member of chain) if (!pulls.has(member)) pulls.set(member, await github.getPull(member));
 
+  // A map lives in the description or in a comment of its own, whichever the config said when it
+  // was written: read it from either.
+  const comments = new Map<number, Promise<IssueComment[]>>();
+  const commentsOf = (member: number) => {
+    let listed = comments.get(member);
+    if (!listed) comments.set(member, (listed = github.listComments(member)));
+    return listed;
+  };
+  const mapCommentOf = async (member: number) => [...(await commentsOf(member))].reverse().find((comment) => holdsMap(comment.body)) ?? null;
+  const previousState = async (pull: PullInfo) =>
+    holdsMap(pull.body) ? readState(pull.body) : readState((await mapCommentOf(pull.number))?.body ?? null);
+
   // Merged pull requests drop out of the base-to-head chain; the maps remember them.
   const rememberedNumbers: number[] = [];
   for (const member of chain) {
-    for (const earlier of readState(pulls.get(member)?.body ?? null)?.stack ?? [])
+    for (const earlier of (await previousState(pulls.get(member) as PullInfo))?.stack ?? [])
       if (!chain.includes(earlier) && !rememberedNumbers.includes(earlier)) rememberedNumbers.push(earlier);
   }
   const mergedPulls: PullInfo[] = [];
@@ -277,12 +289,16 @@ async function refreshStack(
     models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
   }
 
-  const entries: StackEntry[] = stackNumbers.map((member) => {
+  const entries: StackEntry[] = [];
+  for (const member of stackNumbers) {
     const built = models.get(member);
-    if (built) return { number: member, title: built.model.title, state: 'open', statuses: statusesOf(built.model) };
+    if (built) {
+      entries.push({ number: member, title: built.model.title, state: 'open', statuses: statusesOf(built.model) });
+      continue;
+    }
     const pull = mergedPulls.find((candidate) => candidate.number === member) as PullInfo;
-    return { number: member, title: pull.title, state: 'merged', statuses: readState(pull.body)?.statuses ?? {} };
-  });
+    entries.push({ number: member, title: pull.title, state: 'merged', statuses: (await previousState(pull))?.statuses ?? {} });
+  }
 
   const now = options.now();
   const renderAll = (images: ImageSink | null) =>
@@ -323,16 +339,23 @@ async function refreshStack(
     const { model, config } = models.get(member) as { model: PrModel; config: Config; fitPath: FitPath };
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member) as string;
-    const body = spliceMap(pull.body, mapMarkdown);
-    const outcome: Outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
+    const body = spliceMap(pull.body, mapMarkdown, config.placement.description ?? 'bottom');
+    const outcome: Outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
 
     // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
     // approval that no longer covers the files: the one change worth a comment, once per head.
     const staleGroups = model.groups.filter((group) => group.kind === 'stale');
-    if (config.notes && notesFor.has(member) && readState(pull.body) && staleGroups.length > 0) {
-      const earlier = (await github.listRecentComments(member)).join('\n');
+    if (config.notes && notesFor.has(member) && (await previousState(pull)) && staleGroups.length > 0) {
+      const earlier = (await commentsOf(member)).map((comment) => comment.body).join('\n');
       const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
-      if (unnoted.length > 0) outcome.noteText = renderNote(model, unnoted, config);
+      // The note goes up before the map is written: a map comment that is reposted, or posted for
+      // the first time, lands below it; one edited in place stays above.
+      const mapIs = config.placement.description
+        ? 'in the description'
+        : config.bumpComment || !(await mapCommentOf(member))
+          ? 'in the comment below'
+          : 'in the comment above';
+      if (unnoted.length > 0) outcome.noteText = renderNote(model, unnoted, config, mapIs);
     }
     const wantedLabels = labelsFor(model, config);
     const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));
@@ -341,13 +364,36 @@ async function refreshStack(
 
     if (!options.dryRun) {
       try {
-        if (differsMeaningfully(pull.body, body)) {
-          await github.updatePullBody(member, body);
-          outcome.isBodyUpdated = true;
+        // A note first: in a comment, the map then comes after it.
+        if (outcome.noteText) await github.createComment(member, outcome.noteText);
+        const { placement } = config;
+        // In the description, or taken out of it when the config moved it away.
+        const wantedBody = placement.description ? body : holdsMap(pull.body) ? removeMap(pull.body ?? '') : pull.body;
+        if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
+          await github.updatePullBody(member, wantedBody);
+          outcome.isMapWritten = true;
+        }
+        const mapComment = await mapCommentOf(member);
+        if (placement.comment) {
+          if (!mapComment) {
+            await github.createComment(member, mapMarkdown);
+            outcome.isMapWritten = true;
+          } else if (differsMeaningfully(mapComment.body, mapMarkdown)) {
+            if (config.bumpComment) {
+              // Posted anew so the map is the latest comment; the old one goes once the new one is
+              // up, so that a failed delete leaves two maps rather than none.
+              await github.createComment(member, mapMarkdown);
+              await github.deleteComment(mapComment.id);
+            } else {
+              await github.updateComment(mapComment.id, mapMarkdown);
+            }
+            outcome.isMapWritten = true;
+          }
+        } else if (mapComment) {
+          await github.deleteComment(mapComment.id);
         }
         if (outcome.labelsAdded.length > 0) await github.addLabels(member, outcome.labelsAdded);
         for (const label of outcome.labelsRemoved) await github.removeLabel(member, label);
-        if (outcome.noteText) await github.createComment(member, outcome.noteText);
       } catch (error) {
         options.log.warning(`#${member}: could not write to the pull request: ${String(error)}`);
       }

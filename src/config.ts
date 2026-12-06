@@ -18,10 +18,41 @@ export interface ThemedImage {
   dark: string;
 }
 
+export interface Placement {
+  /** Where in the description, or null for not there. */
+  description: 'top' | 'bottom' | null;
+  comment: boolean;
+}
+
+const PLACES = ['pr:top', 'pr:bottom', 'comment'] as const;
+
+/** `placement:` as a list (or one string) of `pr:top`, `pr:bottom` and `comment`; a warning when malformed. */
+export function parsePlacement(value: unknown): Placement | string {
+  const places = typeof value === 'string' ? [value] : value;
+  const usage = 'placement must list pr:top or pr:bottom, comment, or both: e.g. [pr:bottom, comment]';
+  if (!Array.isArray(places) || places.length === 0) return usage;
+  if (!places.every((place): place is (typeof PLACES)[number] => (PLACES as readonly unknown[]).includes(place))) return usage;
+  if (places.includes('pr:top') && places.includes('pr:bottom')) return 'placement takes pr:top or pr:bottom, not both';
+  return {
+    description: places.includes('pr:top') ? 'top' : places.includes('pr:bottom') ? 'bottom' : null,
+    comment: places.includes('comment'),
+  };
+}
+
 export interface Config {
   /** Which owner groups get a `needs:<name>` label while they owe a review. */
   labels: LabelMode;
   labelPrefix: string;
+  /**
+   * Where the map goes: at the top or the bottom of the pull request's description, in a comment of
+   * its own (posted anew whenever the map changes, so that it stays the latest comment), or both.
+   */
+  placement: Placement;
+  /**
+   * Post a changed map comment anew, deleting the old one, so it stays the latest comment. A new
+   * comment notifies everyone watching the pull request; an edit, the default, notifies nobody.
+   */
+  bumpComment: boolean;
   /** Post a short comment when an owner group's approval goes stale: something GitHub does not show. */
   notes: boolean;
   /** Mention the one person who can still approve an owner group, when there is just one. */
@@ -65,6 +96,8 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
 export const DEFAULT_CONFIG: Config = {
   labels: 'teams',
   labelPrefix: 'needs:',
+  placement: { description: 'bottom', comment: false },
+  bumpComment: false,
   notes: true,
   mention: true,
   teams: {},
@@ -101,6 +134,16 @@ export function parseConfig(
         else if (value === false) config.labels = 'none';
         else warnings.push('labels must be teams, all or none');
         break;
+      case 'bump_comment':
+        if (typeof value === 'boolean') config.bumpComment = value;
+        else warnings.push('bump_comment must be true or false');
+        break;
+      case 'placement': {
+        const placement = parsePlacement(value);
+        if (typeof placement === 'string') warnings.push(placement);
+        else config.placement = placement;
+        break;
+      }
       case 'label_prefix':
         if (typeof value === 'string' && value) config.labelPrefix = value;
         else warnings.push('label_prefix must be a non-empty string');
