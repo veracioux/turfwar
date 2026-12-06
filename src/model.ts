@@ -90,6 +90,8 @@ export interface GroupView {
   changesRequestedBy: readonly string[];
   /** Teams in this group whose members could not be read. */
   teamsWithUnknownMembers: readonly string[];
+  /** Logins that can approve for the group, as far as known: its listed users and known team members. */
+  reviewers: readonly string[];
   files: readonly FileView[];
 }
 
@@ -212,6 +214,17 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
       changesRequestedBy: standing
         .filter((review) => review.state === 'CHANGES_REQUESTED' && eligible(review, owners, settings))
         .map((review) => review.user),
+      reviewers: [
+        ...new Set(
+          owners.flatMap((owner) =>
+            owner.kind === 'user'
+              ? [owner.login]
+              : owner.kind === 'team'
+                ? [...(settings.membersOf(lower(codeownerKey(owner))) ?? [])]
+                : [],
+          ),
+        ),
+      ],
       teamsWithUnknownMembers: owners
         .filter((owner) => owner.kind === 'team' && settings.membersOf(lower(codeownerKey(owner))) === null)
         .map(codeownerKey),

@@ -73,7 +73,9 @@ describe('one pull request', () => {
     const pull = singlePull();
     await refresh(github, [10], OPTIONS);
     expect(pull.body?.startsWith('Adds a token bucket.\n\nCloses #3.\n\n<!-- turfwar:start -->')).toBe(true);
-    expect(pull.body).toContain('**0 of 3 owner groups approved** · 3 need review');
+    expect(pull.body).toContain('0 of 3 owner groups approved · 3 need review');
+    expect(pull.body).toContain('needs review from kim or luis');
+    expect(pull.body).not.toContain('#### This');
     expect(pull.labels.sort()).toEqual(['needs:payments', 'needs:platform', 'needs:security']);
     expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
     expect(readState(pull.body)?.statuses['@acme/security']).toEqual({ kind: 'wait', have: 0, need: 2 });
@@ -116,6 +118,7 @@ describe('one pull request', () => {
     expect(state?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
+    expect(pull.body).toContain('ravi approved at HEAD~1, before the latest push');
     expect(pull.body).toContain(`changed since ravi approved at HEAD~1: +6 −2 · <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">diff since approval</a>`);
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
@@ -259,6 +262,8 @@ describe('a stack', () => {
       pull.reviews.push({ user, state: 'APPROVED', commitId: commit, submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [101], OPTIONS);
     expect(core.body).toContain('ready to merge');
+    expect(core.body).toContain('> [!TIP]\n> Every owner group has approved the current head.');
+    expect(core.body).toContain('#### This PR · 1st (#101)\n\n');
 
     core.state = 'closed';
     core.isMerged = true;

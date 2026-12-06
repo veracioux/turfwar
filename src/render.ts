@@ -91,9 +91,18 @@ function formatTime(date: Date): string {
 }
 
 /** One line on where a group stands and who put it there. */
+/** `a`, `a or b`, `a, b or c`, and past four names `a, b, c or 3 others`. */
+export function eitherOf(names: readonly string[]): string {
+  if (names.length > 4) return `${names.slice(0, 3).join(', ')} or ${names.length - 3} others`;
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
 export function describeGroup(group: GroupView): string {
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const names = (list: readonly { user: string }[]) => list.map((approval) => approval.user).join(', ');
+  const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
+  const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
   switch (group.kind) {
     case 'ok': {
       const latestFresh = fresh[fresh.length - 1];
@@ -104,16 +113,20 @@ export function describeGroup(group: GroupView): string {
           : `at ${latestFresh.approvedAt}, untouched since`;
       return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
     }
-    case 'part':
-      return `${group.have} of ${group.need} approvals (${names(fresh)}); ${group.need - group.have} more needed`;
+    case 'part': {
+      const missing = group.need - group.have;
+      const more = missing === 1 ? 'one more' : `${missing} more`;
+      return `${group.have} of ${group.need} required approvals (${names(fresh)}); ${more}${others.length ? ` from ${eitherOf(others)}` : ' needed'}`;
+    }
     case 'stale': {
       const latestApproval = group.approvals[group.approvals.length - 1];
-      return latestApproval
-        ? `${latestApproval.user} approved at ${latestApproval.approvedAt}; files changed since`
-        : 'approval is out of date';
+      if (!latestApproval) return 'approval is out of date';
+      return latestApproval.approvedAt.includes('force-push')
+        ? `${latestApproval.user} approved before a force-push`
+        : `${latestApproval.user} approved at ${latestApproval.approvedAt}, before the latest push`;
     }
     default:
-      return 'needs review';
+      return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : 'needs review';
   }
 }
 
@@ -212,7 +225,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
             })
             .join(', ')}`;
     const stacked = above > 0 ? ` · ${above} PR${above === 1 ? '' : 's'} stacked on it` : '';
-    lines.push(`**Next to land:** ${link(entry)} ${escapeHtml(entry.title)} — ${state}${stacked}`, '');
+    lines.push(`**Next to land:** ${link(entry)} ${escapeHtml(entry.title)} · ${state}${stacked}`, '');
   } else {
     lines.push(`${glyph(config, 'ok')} Every pull request in the stack has merged.`, '');
   }
@@ -248,7 +261,7 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
   const groupCount = model.groups.length;
   const countOf = (kind: Kind) => model.groups.filter((group) => group.kind === kind).length;
   const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
-  const parts = [`**${countOf('ok')} of ${groupCount} owner group${groupCount === 1 ? '' : 's'} approved**`];
+  const parts = [`${countOf('ok')} of ${groupCount} owner group${groupCount === 1 ? '' : 's'} approved`];
   if (countOf('part')) parts.push(`${countOf('part')} partly approved`);
   if (countOf('stale')) parts.push(`${countOf('stale')} stale`);
   if (countOf('wait')) parts.push(`${countOf('wait')} need${countOf('wait') === 1 ? 's' : ''} review`);
@@ -259,16 +272,18 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
     `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
     '',
   ];
-  if (groupCount === 0) lines.push('No file in this pull request has a code owner.');
-  else lines.push(`${glyph(config, LEVEL_KIND[level])} ${parts.join(' · ')}`);
+  const summary =
+    groupCount === 0 ? 'No file in this pull request has a code owner.' : `${glyph(config, LEVEL_KIND[level])} ${parts.join(' · ')}`;
 
-  if (context.stack && context.stack.length > 1) lines.push('', stackSection(model, context.stack, context));
-  if (groupCount > 0) {
-    const inStack = context.stack && context.stack.length > 1 ? context.stack : null;
-    const position = inStack?.findIndex((entry) => entry.number === model.number) ?? -1;
-    const heading = inStack && position >= 0 ? `This PR · ${ordinal(position + 1)} (#${model.number})` : 'This pull request';
-    lines.push('', `#### ${heading}`, '');
+  // A single pull request: the summary sits under the title. In a stack, under "This PR".
+  const inStack = context.stack && context.stack.length > 1 ? context.stack : null;
+  if (inStack) {
+    const position = inStack.findIndex((entry) => entry.number === model.number);
+    lines.push(stackSection(model, inStack, context), '', `#### This PR · ${ordinal(position + 1)} (#${model.number})`, '');
   }
+  lines.push(summary, '');
+  if (groupCount > 0 && countOf('ok') === groupCount)
+    lines.push('> [!TIP]', '> Every owner group has approved the current head.', '');
   if (groupCount > 0) lines.push(groupsTable(model, context), '');
   if (model.unownedFiles.length > 0) {
     const shown = model.unownedFiles.slice(0, 10).map((file) => `\`${file.path}\``);
@@ -276,7 +291,7 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
     lines.push(`<sub>No code owner: ${shown.join(', ')}${more}</sub>`, '');
   }
   lines.push(
-    '<sub>Kept current by turfwar on every push, review and restack · advisory: merging is still gated by CODEOWNERS</sub>',
+    '<sub>Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS</sub>',
     `<!-- turfwar:state ${encodeState(state)} -->`,
     END_MARKER,
   );
