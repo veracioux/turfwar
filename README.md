@@ -72,7 +72,6 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   partly_approved: 🟡
   stale: 🟠
   needs_review: ⚪
-slice_link: "https://review.example.com/{owner}/{repo}/pull/{number}?owners={owners}"
 ```
 
 ### How it decides

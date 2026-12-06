@@ -7362,8 +7362,6 @@ var DEFAULT_CONFIG = {
   teams: {},
   require: {},
   glyphs: DEFAULT_GLYPHS,
-  sliceLink: null,
-  sliceLinkLabel: "Review this slice ↗",
   pills: {},
   fileIcon: null,
   carriedPill: null
@@ -7443,12 +7441,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
             warnings.push(`glyphs.${name} is not one of ${Object.keys(GLYPH_NAMES).join(", ")}`);
         }
         break;
-      case "slice_link":
-        if (typeof value === "string" && value)
-          config.sliceLink = value;
-        else
-          warnings.push("slice_link must be a URL template");
-        break;
       case "pills":
         if (!isRecord(value)) {
           warnings.push("pills must map approved, partly_approved, stale and needs_review to an image URL or {light, dark}");
@@ -7477,12 +7469,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
           config.fileIcon = value;
         else
           warnings.push("file_icon must be an image URL");
-        break;
-      case "slice_link_label":
-        if (typeof value === "string" && value)
-          config.sliceLinkLabel = value;
-        else
-          warnings.push("slice_link_label must be a non-empty string");
         break;
       default:
         warnings.push(`unknown config key ${key}`);
@@ -7749,11 +7735,7 @@ function groupsTable(model, context) {
     if (group.changesRequestedBy.length > 0)
       facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
     const headline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
-    let summary = count === 1 ? "File" : `${count} files`;
-    if (config.sliceLink) {
-      const url = config.sliceLink.replace(/\{owner\}/g, encodeURIComponent(context.owner)).replace(/\{repo\}/g, encodeURIComponent(context.repo)).replace(/\{number\}/g, String(model.number)).replace(/\{owners\}/g, encodeURIComponent(group.owners.join(" ")));
-      summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
-    }
+    const summary = count === 1 ? "1 file" : `${count} files`;
     const files = group.files.map((file) => fileLine(file, model, context)).join("<br>");
     const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
     rows.push(`<tbody><tr><td>${headline}${unknownTeams}<details${group.kind === "ok" ? "" : " open"}><summary>${summary}</summary>${files}</details></td></tr></tbody>`);

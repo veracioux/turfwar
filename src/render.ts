@@ -177,15 +177,7 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
     const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
-    let summary = count === 1 ? 'File' : `${count} files`;
-    if (config.sliceLink) {
-      const url = config.sliceLink
-        .replace(/\{owner\}/g, encodeURIComponent(context.owner))
-        .replace(/\{repo\}/g, encodeURIComponent(context.repo))
-        .replace(/\{number\}/g, String(model.number))
-        .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
-      summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
-    }
+    const summary = count === 1 ? '1 file' : `${count} files`;
     const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
     const unknownTeams =
       group.teamsWithUnknownMembers.length > 0

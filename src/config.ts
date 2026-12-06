@@ -23,12 +23,6 @@ export interface Config {
   /** Approvals an owner needs, lower-case owner or group key to a count (default 1). */
   require: Record<string, number>;
   glyphs: Glyphs;
-  /**
-   * A link to one owner group's slice of the pull request in another tool.
-   * `{owner}`, `{repo}`, `{number}` and `{owners}` are filled in, URL-encoded.
-   */
-  sliceLink: string | null;
-  sliceLinkLabel: string;
   /** Status pills as pictures; without them a status is its glyph and its name. */
   pills: Partial<Record<Kind, ThemedImage>>;
   /** Marks an approval given before a force-push that still covers its files. */
@@ -63,8 +57,6 @@ export const DEFAULT_CONFIG: Config = {
   teams: {},
   require: {},
   glyphs: DEFAULT_GLYPHS,
-  sliceLink: null,
-  sliceLinkLabel: 'Review this slice ↗',
   pills: {},
   fileIcon: null,
   carriedPill: null,
@@ -138,10 +130,6 @@ export function parseConfig(
           else warnings.push(`glyphs.${name} is not one of ${Object.keys(GLYPH_NAMES).join(', ')}`);
         }
         break;
-      case 'slice_link':
-        if (typeof value === 'string' && value) config.sliceLink = value;
-        else warnings.push('slice_link must be a URL template');
-        break;
       case 'pills':
         if (!isRecord(value)) {
           warnings.push('pills must map approved, partly_approved, stale and needs_review to an image URL or {light, dark}');
@@ -164,10 +152,6 @@ export function parseConfig(
       case 'file_icon':
         if (typeof value === 'string' && value) config.fileIcon = value;
         else warnings.push('file_icon must be an image URL');
-        break;
-      case 'slice_link_label':
-        if (typeof value === 'string' && value) config.sliceLinkLabel = value;
-        else warnings.push('slice_link_label must be a non-empty string');
         break;
       default:
         warnings.push(`unknown config key ${key}`);
