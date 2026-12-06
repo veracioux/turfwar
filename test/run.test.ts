@@ -246,7 +246,7 @@ describe('a stack', () => {
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(wiring.body).toContain('approved by kim before a force-push<');
     expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">diff since approval</a>`);
-    expect(core.body).toContain('> [!NOTE]\n> ↻ 1 approval was given before a force-push or restack and still counts');
+    expect(core.body).not.toContain('[!NOTE]');
   });
 
   it('a merged pull request keeps its place, and the next one is up', async () => {

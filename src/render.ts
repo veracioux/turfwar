@@ -239,13 +239,6 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(' | ')} |`);
   }
-  const carried = entries.reduce((sum, entry) => sum + entry.carried, 0);
-  if (carried > 0)
-    lines.push(
-      '',
-      '> [!NOTE]',
-      `> ↻ ${carried} approval${carried === 1 ? ' was' : 's were'} given before a force-push or restack and still count${carried === 1 ? 's' : ''}: the owner's files are byte-identical since.`,
-    );
   lines.push(
     '',
     `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review · — no files for that owner</sub>`,

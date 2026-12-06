@@ -7796,9 +7796,6 @@ function stackSection(model, entries, context) {
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(" | ")} |`);
   }
-  const carried = entries.reduce((sum, entry) => sum + entry.carried, 0);
-  if (carried > 0)
-    lines.push("", "> [!NOTE]", `> ↻ ${carried} approval${carried === 1 ? " was" : "s were"} given before a force-push or restack and still count${carried === 1 ? "s" : ""}: the owner's files are byte-identical since.`);
   lines.push("", `<sub>${glyph(config, "ok")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review · — no files for that owner</sub>`);
   return lines.join(`
 `);
@@ -8090,11 +8087,10 @@ async function refreshStack(github, number, open, caches, options) {
     const built = models.get(member);
     if (built) {
       const paths = [...built.model.groups.flatMap((group) => group.files), ...built.model.unownedFiles].map((file) => file.path);
-      const carried = built.model.groups.filter((group) => group.kind === "ok" && group.approvals.some((approval) => approval.fresh && approval.isCarried)).length;
-      return { number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model), paths, carried };
+      return { number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model), paths };
     }
     const pull = mergedPulls.find((candidate) => candidate.number === member);
-    return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {}, paths: [], carried: 0 };
+    return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {}, paths: [] };
   });
   const outcomes = [];
   for (const member of chain) {
