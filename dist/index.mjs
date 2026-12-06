@@ -8785,7 +8785,6 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     const { model, config } = models.get(member);
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member);
-    const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
     const outcome = { number: member, isMapWritten: false, noteText: null, mapMarkdown };
     const staleGroups = model.groups.filter((group) => group.kind === "stale");
     if (config.notes && notesFor.has(member) && await previousState(pull) && staleGroups.length > 0) {
@@ -8800,10 +8799,15 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
       try {
         if (outcome.noteText)
           await github.createComment(member, outcome.noteText);
-        const wantedBody = config.prDescription.enabled ? body : holdsMap(pull.body) ? removeMap(pull.body ?? "") : pull.body;
-        if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
-          await github.updatePullBody(member, wantedBody);
-          outcome.isMapWritten = true;
+        const wantedBody = (current) => config.prDescription.enabled ? spliceMap(current, mapMarkdown, config.prDescription.placement) : holdsMap(current) ? removeMap(current ?? "") : current;
+        const wantedThen = wantedBody(pull.body);
+        if (wantedThen !== null && differsMeaningfully(pull.body, wantedThen)) {
+          const current = (await github.getPull(member)).body;
+          const wantedNow = wantedBody(current);
+          if (wantedNow !== null && differsMeaningfully(current, wantedNow)) {
+            await github.updatePullBody(member, wantedNow);
+            outcome.isMapWritten = true;
+          }
         }
         const mapComment = await mapCommentOf(member);
         if (config.comment.enabled) {

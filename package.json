@@ -1,6 +1,6 @@
 {
   "name": "turfwar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "A GitHub Action that maps a pull request (and its stack) by code owner: who still has to review which files, and which approvals went stale.",

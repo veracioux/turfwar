@@ -330,7 +330,6 @@ async function refreshStack(
     const { model, config } = models.get(member) as { model: PrModel; config: Config; fitPath: FitPath };
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member) as string;
-    const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
     const outcome: Outcome = { number: member, isMapWritten: false, noteText: null, mapMarkdown };
 
     // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
@@ -354,10 +353,23 @@ async function refreshStack(
         // A note first: in a comment, the map then comes after it.
         if (outcome.noteText) await github.createComment(member, outcome.noteText);
         // In the description, or taken out of it when the config moved it away.
-        const wantedBody = config.prDescription.enabled ? body : holdsMap(pull.body) ? removeMap(pull.body ?? '') : pull.body;
-        if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
-          await github.updatePullBody(member, wantedBody);
-          outcome.isMapWritten = true;
+        const wantedBody = (current: string | null) =>
+          config.prDescription.enabled
+            ? spliceMap(current, mapMarkdown, config.prDescription.placement)
+            : holdsMap(current)
+              ? removeMap(current ?? '')
+              : current;
+        const wantedThen = wantedBody(pull.body);
+        if (wantedThen !== null && differsMeaningfully(pull.body, wantedThen)) {
+          // The description was read seconds ago, and its author or another app may have edited it
+          // since: splice into what it says now, so that only the map changes. GitHub has no
+          // conditional write; this narrows the window to one request.
+          const current = (await github.getPull(member)).body;
+          const wantedNow = wantedBody(current);
+          if (wantedNow !== null && differsMeaningfully(current, wantedNow)) {
+            await github.updatePullBody(member, wantedNow);
+            outcome.isMapWritten = true;
+          }
         }
         const mapComment = await mapCommentOf(member);
         if (config.comment.enabled) {

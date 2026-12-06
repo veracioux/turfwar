@@ -83,6 +83,20 @@ describe('one pull request', () => {
     expect(readState(pull.body)?.statuses['@acme/security']).toEqual({ kind: 'wait', have: 0, need: 1 });
   });
 
+  it('keeps a description edit made while the run was reading: only the map changes', async () => {
+    const pull = singlePull();
+    // Another app appends a footer while turfwar is still loading reviews.
+    const readReviews = github.getReviewsAndThreads.bind(github);
+    github.getReviewsAndThreads = async (number) => {
+      pull.body = `${pull.body}\n\n---\nA footer another app added`;
+      return readReviews(number);
+    };
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('Adds a token bucket.\n\nCloses #3.');
+    expect(pull.body).toContain('A footer another app added');
+    expect(pull.body).toContain('<!-- turfwar:start -->');
+  });
+
   it('writes nothing on a second run when nothing changed, even though the clock moved', async () => {
     singlePull();
     await refresh(github, [10], OPTIONS);
