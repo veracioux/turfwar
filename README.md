@@ -3,16 +3,13 @@
 A GitHub Action that keeps a **code-owner review map** in each pull request's description (or a
 comment, or both):
 
-- which files each owner group has to review, and where each group stands: approved, partly
-  approved (fewer approvals than required), stale (its files changed since the approval), or
-  needs review;
+- which files each owner group has to review, and where each group stands: approved, stale (its
+  files changed since the approval), or needs review;
 - per file: whether it changed since the group's approval (relative to `HEAD`, e.g. `HEAD~1`),
   and how many review threads on it are unresolved;
 - for a **stack** of pull requests: a grid of owner groups × pull requests showing where each
   group stands in each one; merged pull requests keep their column. An approval survives a
   restack when the owner's files are byte-identical after it;
-- a `needs:<team>` label per group that still owes a review, so a search like
-  `is:open label:needs:payments` is a team's queue;
 - a short comment when an approval goes stale.
 
 It is advisory: merging is still gated by CODEOWNERS and branch protection. A failure is a warning,
@@ -36,7 +33,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  issues: write
 concurrency:
   group: turfwar-${{ github.event.pull_request.number || inputs.pr || 'all' }}
 jobs:
@@ -52,7 +48,7 @@ jobs:
 
 | input | default | |
 | --- | --- | --- |
-| `token` | `github.token` | Reads the pull request, writes its description, labels and comments. To know who is in a team, it also needs to read the organization's teams: see [Team members](#team-members). |
+| `token` | `github.token` | Reads the pull request, writes its description and comments. To know who is in a team, it also needs to read the organization's teams: see [Team members](#team-members). |
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
 | `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request, or every open one for `workflow_dispatch` and `schedule`. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
@@ -62,8 +58,6 @@ jobs:
 
 ```yaml
 # .github/turfwar.yml — every key is optional
-labels: teams          # teams | all | none
-label_prefix: "needs:"
 notes: true            # comment when an approval goes stale
 mention_lone_members: true  # mention the one person who can still approve an owner group
 pr_description:        # the map in the description
@@ -74,25 +68,6 @@ comment:               # the map in a comment of its own (both may be on)
   bump: false          # repost a changed map so it stays the latest comment (notifies watchers)
 teams:                 # team members, when the token cannot read them: see Team members below
   "@acme/security": [sam, noor]
-require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
-  "@acme/security": 2
-```
-
-The status pills, glyphs and file icon need no config: they are pictures from this repository's
-`assets/glyphs`, at the version your workflow uses. Set these only to change them, or when readers
-cannot load those pictures (a private copy of the action):
-
-```yaml
-glyphs:                # emoji, or image URLs (shown 16px high)
-  approved: 🟢          # every owner group approved: a pull request's column, the summary
-  group_approved: ✅    # one owner group approved: the stack grid's cells, the notes
-  partly_approved: 🟡
-  stale: 🟠
-  needs_review: ⚪
-  merged: 🟣          # a merged pull request in a stack
-pills:                 # status pills: an image URL, or {light, dark} URLs; without them, glyph and word
-  stale: { light: "https://example.com/stale-light.svg", dark: "https://example.com/stale-dark.svg" }
-file_icon: "https://example.com/file.svg"   # a small image before each file name
 ```
 
 ### Team members
@@ -103,7 +78,7 @@ count an approval from a member who was not asked through the team, turfwar has 
 team's members. The default `GITHUB_TOKEN` cannot read an organization's teams, so:
 
 - **Recommended: a GitHub App token.** Create a GitHub App with *Organization → Members: read*,
-  *Repository → Pull requests: write, Issues: write, Contents: read* (*write* with `image-branch`),
+  *Repository → Pull requests: write, Contents: read* (*write* with `image-branch`),
   install it on the repository, and pass its token:
 
   ```yaml
@@ -118,7 +93,7 @@ team's members. The default `GITHUB_TOKEN` cannot read an organization's teams, 
             token: ${{ steps.app.outputs.token }}
   ```
 
-  The map, labels and comments are then written by the app's bot instead of `github-actions[bot]`.
+  The map and comments are then written by the app's bot instead of `github-actions[bot]`.
 - **Fallback: list them under `teams:`** in the config. It works with the default token but has to
   be kept in step with the organization by hand. When the token can read a team, the organization
   wins over the config.

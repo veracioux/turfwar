@@ -7023,7 +7023,6 @@ class HttpGitHub {
       headSha: pull.head.sha,
       headRef: pull.head.ref,
       baseRef: pull.base.ref,
-      labels: pull.labels.map((label) => label.name),
       author: pull.user?.login ?? null
     };
   }
@@ -7138,17 +7137,6 @@ class HttpGitHub {
   }
   async updatePullBody(number, body) {
     await this.rest(`/pulls/${number}`, { method: "PATCH", body: { body } });
-  }
-  async addLabels(number, labels) {
-    await this.rest(`/issues/${number}/labels`, { method: "POST", body: { labels } });
-  }
-  async removeLabel(number, label) {
-    try {
-      await this.rest(`/issues/${number}/labels/${encodeURIComponent(label)}`, { method: "DELETE" });
-    } catch (error) {
-      if (!(error instanceof GitHubError && error.status === 404))
-        throw error;
-    }
   }
   async createComment(number, body) {
     await this.rest(`/issues/${number}/comments`, { method: "POST", body: { body } });
@@ -7428,14 +7416,11 @@ function defaultConfig(assetBaseUrl) {
   };
 }
 var DEFAULT_CONFIG = {
-  labels: "teams",
-  labelPrefix: "needs:",
   prDescription: { enabled: true, placement: "bottom" },
   comment: { enabled: false, bump: false },
   notes: true,
   mentionLoneMembers: true,
   teams: {},
-  require: {},
   glyphs: DEFAULT_GLYPHS,
   pills: {},
   fileIcon: null
@@ -7455,17 +7440,9 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
     return { config: defaults, warnings };
   if (!isRecord(parsedYaml))
     return { config: defaults, warnings: ["config must be a mapping"] };
-  const config = { ...defaults, glyphs: { ...defaults.glyphs }, pills: { ...defaults.pills }, teams: {}, require: {} };
+  const config = { ...defaults, glyphs: { ...defaults.glyphs }, pills: { ...defaults.pills }, teams: {} };
   for (const [key, value] of Object.entries(parsedYaml)) {
     switch (key) {
-      case "labels":
-        if (value === "teams" || value === "all" || value === "none")
-          config.labels = value;
-        else if (value === false)
-          config.labels = "none";
-        else
-          warnings.push("labels must be teams, all or none");
-        break;
       case "pr_description": {
         if (!isRecord(value)) {
           warnings.push("pr_description must be a mapping: enabled, placement");
@@ -7498,12 +7475,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
         config.comment = comment;
         break;
       }
-      case "label_prefix":
-        if (typeof value === "string" && value)
-          config.labelPrefix = value;
-        else
-          warnings.push("label_prefix must be a non-empty string");
-        break;
       case "mention_lone_members":
         if (typeof value === "boolean")
           config.mentionLoneMembers = value;
@@ -7528,52 +7499,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
             warnings.push(`teams.${team} must be a list of logins`);
         }
         break;
-      case "require":
-        if (!isRecord(value)) {
-          warnings.push("require must map an owner to a number of approvals");
-          break;
-        }
-        for (const [owner, count] of Object.entries(value)) {
-          if (typeof count === "number" && Number.isInteger(count) && count >= 1)
-            config.require[owner.toLowerCase()] = count;
-          else
-            warnings.push(`require.${owner} must be a whole number of at least 1`);
-        }
-        break;
-      case "glyphs":
-        if (!isRecord(value)) {
-          warnings.push("glyphs must map approved, partly_approved, stale and needs_review to emoji or URLs");
-          break;
-        }
-        for (const [name, glyph] of Object.entries(value)) {
-          const kind = GLYPH_NAMES[name];
-          if (kind && typeof glyph === "string" && glyph)
-            config.glyphs[kind] = glyph;
-          else
-            warnings.push(`glyphs.${name} is not one of ${Object.keys(GLYPH_NAMES).join(", ")}`);
-        }
-        break;
-      case "pills":
-        if (!isRecord(value)) {
-          warnings.push("pills must map approved, partly_approved, stale and needs_review to an image URL or {light, dark}");
-          break;
-        }
-        for (const [name, image] of Object.entries(value)) {
-          const kind = PILL_NAMES[name];
-          if (kind && typeof image === "string" && image)
-            config.pills[kind] = { light: image, dark: image };
-          else if (kind && isRecord(image) && typeof image.light === "string" && typeof image.dark === "string")
-            config.pills[kind] = { light: image.light, dark: image.dark };
-          else
-            warnings.push(`pills.${name} must be one of ${Object.keys(PILL_NAMES).join(", ")}, with a URL or {light, dark}`);
-        }
-        break;
-      case "file_icon":
-        if (typeof value === "string" && value)
-          config.fileIcon = value;
-        else
-          warnings.push("file_icon must be an image URL");
-        break;
       default:
         warnings.push(`unknown config key ${key}`);
     }
@@ -7583,20 +7508,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
     config.prDescription = { ...config.prDescription, enabled: true };
   }
   return { config, warnings };
-}
-var PILL_NAMES = {
-  approved: "ok",
-  partly_approved: "part",
-  stale: "stale",
-  needs_review: "wait"
-};
-var GLYPH_NAMES = { ...PILL_NAMES, group_approved: "groupOk", merged: "merged" };
-function requiredApprovals(config, groupKey) {
-  const own = config.require[groupKey.toLowerCase()];
-  if (own)
-    return own;
-  const perOwner = groupKey.split(" ").map((owner) => config.require[owner.toLowerCase()] ?? 1);
-  return Math.max(1, ...perOwner);
 }
 
 // src/images.ts
@@ -8578,24 +8489,6 @@ function standingReviews2(reviews) {
   }
   return [...byUser.values()];
 }
-function labelsFor(model, config) {
-  if (config.labels === "none")
-    return [];
-  const labels = new Set;
-  for (const group of model.groups) {
-    if (group.kind === "ok")
-      continue;
-    for (const owner of group.owners) {
-      if (!owner.startsWith("@"))
-        continue;
-      const isTeam = owner.includes("/");
-      if (config.labels === "teams" && !isTeam)
-        continue;
-      labels.add(config.labelPrefix + (isTeam ? owner.slice(owner.indexOf("/") + 1) : owner.slice(1)));
-    }
-  }
-  return [...labels].sort();
-}
 async function refresh(github, targets, options) {
   const open = await github.listOpenPulls();
   const numbers = targets === "all" ? open.map((pull) => pull.number) : targets;
@@ -8752,7 +8645,7 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     for (const key of teamKeys)
       members.set(key, await caches.teamMembers(key) ?? config.teams[key] ?? null);
     const model = buildModel(data, codeowners, {
-      required: (groupKey) => requiredApprovals(config, groupKey),
+      required: () => 1,
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null
     });
     const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
@@ -8802,7 +8695,7 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member);
     const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
-    const outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
+    const outcome = { number: member, isMapWritten: false, noteText: null, mapMarkdown };
     const staleGroups = model.groups.filter((group) => group.kind === "stale");
     if (config.notes && notesFor.has(member) && await previousState(pull) && staleGroups.length > 0) {
       const earlier = (await commentsOf(member)).map((comment) => comment.body).join(`
@@ -8812,10 +8705,6 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
       if (unnoted.length > 0)
         outcome.noteText = renderNote(model, unnoted, config, mapIs);
     }
-    const wantedLabels = labelsFor(model, config);
-    const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));
-    outcome.labelsAdded = wantedLabels.filter((label) => !currentLabels.includes(label));
-    outcome.labelsRemoved = currentLabels.filter((label) => !wantedLabels.includes(label));
     if (!options.dryRun) {
       try {
         if (outcome.noteText)
@@ -8842,10 +8731,6 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
         } else if (mapComment) {
           await github.deleteComment(mapComment.id);
         }
-        if (outcome.labelsAdded.length > 0)
-          await github.addLabels(member, outcome.labelsAdded);
-        for (const label of outcome.labelsRemoved)
-          await github.removeLabel(member, label);
       } catch (error) {
         options.log.warning(`#${member}: could not write to the pull request: ${String(error)}`);
       }
@@ -8920,8 +8805,6 @@ async function main() {
   const summary = outcomes.map((outcome) => {
     const writes = [
       outcome.isMapWritten ? "map updated" : "map unchanged",
-      outcome.labelsAdded.length ? `labels added: ${outcome.labelsAdded.join(", ")}` : "",
-      outcome.labelsRemoved.length ? `labels removed: ${outcome.labelsRemoved.join(", ")}` : "",
       outcome.noteText ? "note posted" : ""
     ].filter(Boolean);
     log.info(`#${outcome.number}: ${writes.join("; ")}`);

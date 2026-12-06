@@ -16,8 +16,6 @@ export interface FakePull extends PullInfo {
 
 export type Write =
   | { kind: 'body'; number: number; body: string }
-  | { kind: 'addLabels'; number: number; labels: string[] }
-  | { kind: 'removeLabel'; number: number; label: string }
   | { kind: 'comment'; number: number; body: string }
   | { kind: 'deleteComment'; number: number; id: number }
   | { kind: 'editComment'; number: number; id: number; body: string }
@@ -56,7 +54,6 @@ export class FakeGitHub implements GitHub {
       body: null,
       state: 'open',
       isMerged: false,
-      labels: [],
       files: [],
       commits: [pull.headSha],
       reviews: [],
@@ -80,7 +77,7 @@ export class FakeGitHub implements GitHub {
 
   async getPull(number: number): Promise<PullInfo> {
     const { files: _files, commits: _commits, reviews: _reviews, unresolvedByPath: _threads, firstUnresolvedUrlByPath: _threadUrls, ...info } = this.pull(number);
-    return { ...info, labels: [...info.labels] };
+    return { ...info };
   }
 
   async listPullFiles(number: number): Promise<PrFile[]> {
@@ -122,20 +119,6 @@ export class FakeGitHub implements GitHub {
     this.guardWrite();
     this.pull(number).body = body;
     this.writes.push({ kind: 'body', number, body });
-  }
-
-  async addLabels(number: number, labels: string[]): Promise<void> {
-    this.guardWrite();
-    const pull = this.pull(number);
-    pull.labels = [...new Set([...pull.labels, ...labels])];
-    this.writes.push({ kind: 'addLabels', number, labels });
-  }
-
-  async removeLabel(number: number, label: string): Promise<void> {
-    this.guardWrite();
-    const pull = this.pull(number);
-    pull.labels = pull.labels.filter((currentLabel) => currentLabel !== label);
-    this.writes.push({ kind: 'removeLabel', number, label });
   }
 
   async createComment(number: number, body: string): Promise<void> {

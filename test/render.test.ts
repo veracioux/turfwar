@@ -62,7 +62,7 @@ describe('glyph', () => {
 });
 
 describe('images from the action repository', () => {
-  it('a published action points its pills, glyphs and file icon at its own assets', async () => {
+  it('a published action points its pills, glyphs and file icon at its own assets, which no config changes', async () => {
     const { assetBaseUrl } = await import('../src/main.js');
     const { defaultConfig, parseConfig } = await import('../src/config.js');
     const base = assetBaseUrl({ GITHUB_ACTION_REPOSITORY: 'acme/turfwar', GITHUB_ACTION_REF: 'v1' });
@@ -72,7 +72,8 @@ describe('images from the action repository', () => {
     expect(config.pills.stale).toEqual({ light: `${base}/pill-stale-light.svg`, dark: `${base}/pill-stale-dark.svg` });
     expect(config.glyphs.ok).toBe(`${base}/approved.svg`);
     expect(config.notes).toBe(false);
-    // A repository's own choice still wins.
-    expect(parseConfig('glyphs:\n  approved: ✅\n', defaultConfig(base)).config.glyphs.ok).toBe('✅');
+    const { config: unchanged, warnings } = parseConfig('glyphs:\n  approved: ✅\n', defaultConfig(base));
+    expect(unchanged.glyphs.ok).toBe(`${base}/approved.svg`);
+    expect(warnings).toEqual(['unknown config key glyphs']);
   });
 });

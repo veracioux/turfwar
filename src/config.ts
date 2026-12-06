@@ -1,7 +1,6 @@
 import { parse } from 'yaml';
 import type { Kind } from './model.js';
 
-export type LabelMode = 'teams' | 'all' | 'none';
 
 /**
  * A status, `groupOk` for one owner group's approval (`ok` marks a whole pull request approved),
@@ -19,9 +18,6 @@ export interface ThemedImage {
 }
 
 export interface Config {
-  /** Which owner groups get a `needs:<name>` label while they owe a review. */
-  labels: LabelMode;
-  labelPrefix: string;
   /** The map in the pull request's description, at its top or bottom. */
   prDescription: { enabled: boolean; placement: 'top' | 'bottom' };
   /**
@@ -35,8 +31,6 @@ export interface Config {
   mentionLoneMembers: boolean;
   /** Team members, lower-case team key to logins: for tokens that cannot read the org's teams. */
   teams: Record<string, string[]>;
-  /** Approvals an owner needs, lower-case owner or group key to a count (default 1). */
-  require: Record<string, number>;
   glyphs: Glyphs;
   /** Status pills as pictures; without them a status is its glyph and its name. */
   pills: Partial<Record<Kind, ThemedImage>>;
@@ -70,14 +64,11 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
 }
 
 export const DEFAULT_CONFIG: Config = {
-  labels: 'teams',
-  labelPrefix: 'needs:',
   prDescription: { enabled: true, placement: 'bottom' },
   comment: { enabled: false, bump: false },
   notes: true,
   mentionLoneMembers: true,
   teams: {},
-  require: {},
   glyphs: DEFAULT_GLYPHS,
   pills: {},
   fileIcon: null,
@@ -86,7 +77,10 @@ export const DEFAULT_CONFIG: Config = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Parse `.github/turfwar.yml`. Unknown or malformed keys fall back to defaults, with a warning. */
+/**
+ * Parse `.github/turfwar.yml`. Unknown or malformed keys fall back to defaults, with a warning. The
+ * pictures (glyphs, pills, file icon) are not configurable: they come from `defaults`.
+ */
 export function parseConfig(
   text: string | null,
   defaults: Config = DEFAULT_CONFIG,
@@ -102,14 +96,9 @@ export function parseConfig(
   if (parsedYaml === null || parsedYaml === undefined) return { config: defaults, warnings };
   if (!isRecord(parsedYaml)) return { config: defaults, warnings: ['config must be a mapping'] };
 
-  const config: Config = { ...defaults, glyphs: { ...defaults.glyphs }, pills: { ...defaults.pills }, teams: {}, require: {} };
+  const config: Config = { ...defaults, glyphs: { ...defaults.glyphs }, pills: { ...defaults.pills }, teams: {} };
   for (const [key, value] of Object.entries(parsedYaml)) {
     switch (key) {
-      case 'labels':
-        if (value === 'teams' || value === 'all' || value === 'none') config.labels = value;
-        else if (value === false) config.labels = 'none';
-        else warnings.push('labels must be teams, all or none');
-        break;
       case 'pr_description': {
         if (!isRecord(value)) {
           warnings.push('pr_description must be a mapping: enabled, placement');
@@ -137,10 +126,6 @@ export function parseConfig(
         config.comment = comment;
         break;
       }
-      case 'label_prefix':
-        if (typeof value === 'string' && value) config.labelPrefix = value;
-        else warnings.push('label_prefix must be a non-empty string');
-        break;
       case 'mention_lone_members':
         if (typeof value === 'boolean') config.mentionLoneMembers = value;
         else warnings.push('mention_lone_members must be true or false');
@@ -160,45 +145,6 @@ export function parseConfig(
           else warnings.push(`teams.${team} must be a list of logins`);
         }
         break;
-      case 'require':
-        if (!isRecord(value)) {
-          warnings.push('require must map an owner to a number of approvals');
-          break;
-        }
-        for (const [owner, count] of Object.entries(value)) {
-          if (typeof count === 'number' && Number.isInteger(count) && count >= 1)
-            config.require[owner.toLowerCase()] = count;
-          else warnings.push(`require.${owner} must be a whole number of at least 1`);
-        }
-        break;
-      case 'glyphs':
-        if (!isRecord(value)) {
-          warnings.push('glyphs must map approved, partly_approved, stale and needs_review to emoji or URLs');
-          break;
-        }
-        for (const [name, glyph] of Object.entries(value)) {
-          const kind = GLYPH_NAMES[name];
-          if (kind && typeof glyph === 'string' && glyph) config.glyphs[kind] = glyph;
-          else warnings.push(`glyphs.${name} is not one of ${Object.keys(GLYPH_NAMES).join(', ')}`);
-        }
-        break;
-      case 'pills':
-        if (!isRecord(value)) {
-          warnings.push('pills must map approved, partly_approved, stale and needs_review to an image URL or {light, dark}');
-          break;
-        }
-        for (const [name, image] of Object.entries(value)) {
-          const kind = PILL_NAMES[name];
-          if (kind && typeof image === 'string' && image) config.pills[kind] = { light: image, dark: image };
-          else if (kind && isRecord(image) && typeof image.light === 'string' && typeof image.dark === 'string')
-            config.pills[kind] = { light: image.light, dark: image.dark };
-          else warnings.push(`pills.${name} must be one of ${Object.keys(PILL_NAMES).join(', ')}, with a URL or {light, dark}`);
-        }
-        break;
-      case 'file_icon':
-        if (typeof value === 'string' && value) config.fileIcon = value;
-        else warnings.push('file_icon must be an image URL');
-        break;
       default:
         warnings.push(`unknown config key ${key}`);
     }
@@ -211,21 +157,4 @@ export function parseConfig(
   return { config, warnings };
 }
 
-const PILL_NAMES: Record<string, Kind> = {
-  approved: 'ok',
-  partly_approved: 'part',
-  stale: 'stale',
-  needs_review: 'wait',
-};
 
-const GLYPH_NAMES: Record<string, GlyphName> = { ...PILL_NAMES, group_approved: 'groupOk', merged: 'merged' };
-
-/** Approvals a group needs: its own entry, else the most any of its owners asks for, else 1. */
-export function requiredApprovals(config: Config, groupKey: string): number {
-  const own = config.require[groupKey.toLowerCase()];
-  if (own) return own;
-  const perOwner = groupKey
-    .split(' ')
-    .map((owner) => config.require[owner.toLowerCase()] ?? 1);
-  return Math.max(1, ...perOwner);
-}

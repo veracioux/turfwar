@@ -12,7 +12,6 @@ export interface PullInfo {
   headSha: string;
   headRef: string;
   baseRef: string;
-  labels: string[];
   /** Who opened it; null for a deleted account. */
   author: string | null;
 }
@@ -51,8 +50,6 @@ export interface GitHub {
   compareFiles(base: string, head: string): Promise<Record<string, LineStats> | null>;
   listOpenPulls(): Promise<OpenPull[]>;
   updatePullBody(number: number, body: string): Promise<void>;
-  addLabels(number: number, labels: string[]): Promise<void>;
-  removeLabel(number: number, label: string): Promise<void>;
   createComment(number: number, body: string): Promise<void>;
   /** Every file path in the tree at a ref, or null when the tree is too large to list whole. */
   listTreePaths(ref: string): Promise<string[] | null>;
@@ -155,7 +152,6 @@ export class HttpGitHub implements GitHub {
       merged: boolean;
       head: { sha: string; ref: string };
       base: { ref: string };
-      labels: { name: string }[];
       user: { login: string } | null;
     }>(`/pulls/${number}`);
     return {
@@ -167,7 +163,6 @@ export class HttpGitHub implements GitHub {
       headSha: pull.head.sha,
       headRef: pull.head.ref,
       baseRef: pull.base.ref,
-      labels: pull.labels.map((label) => label.name),
       author: pull.user?.login ?? null,
     };
   }
@@ -314,18 +309,6 @@ export class HttpGitHub implements GitHub {
 
   async updatePullBody(number: number, body: string): Promise<void> {
     await this.rest(`/pulls/${number}`, { method: 'PATCH', body: { body } });
-  }
-
-  async addLabels(number: number, labels: string[]): Promise<void> {
-    await this.rest(`/issues/${number}/labels`, { method: 'POST', body: { labels } });
-  }
-
-  async removeLabel(number: number, label: string): Promise<void> {
-    try {
-      await this.rest(`/issues/${number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE' });
-    } catch (error) {
-      if (!(error instanceof GitHubError && error.status === 404)) throw error;
-    }
   }
 
   async createComment(number: number, body: string): Promise<void> {

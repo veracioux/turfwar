@@ -6,8 +6,8 @@
  * A pull request's author cannot approve it: `github-actions[bot]` opens the pull requests through
  * a helper workflow, and the user reviews them.
  *
- * The scenario is the mockup's: a stack of three, approvals, an amend and restack, a required
- * second approval, a config change, and the bottom one landing.
+ * The scenario: a stack of three, approvals (one through a team the user is in), an amend and
+ * restack, and the bottom one landing.
  */
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -57,7 +57,6 @@ interface Pull {
   merged?: boolean;
   head: { ref: string; sha: string };
   base: { ref: string };
-  labels: { name: string }[];
 }
 
 const getPull = (number: number) => api<Pull>(`/repos/${FULL}/pulls/${number}`);
@@ -185,7 +184,6 @@ function glyphBefore(body: string | null | undefined, kind: 'ok' | 'part' | 'sta
   const glyph = `(?:${escape(emoji)}|<img src="[^"]*/${image}\\.svg"[^>]*>)`;
   return new RegExp(`${escape(prefix)}${glyph} ${escape(text)}`).test(body ?? '');
 }
-const labels = (pull: Pull) => pull.labels.map((label) => label.name).sort();
 
 /** Whether a pull request's map was drawn after `merged` landed: the grid shows it as merged. */
 function showsMerged(pull: Pull, merged: number): boolean {
@@ -230,24 +228,8 @@ async function main(): Promise<void> {
     '.github/CODEOWNERS',
     ['*                  @' + USER, `/config/secrets/   ${TEAM}`, `/docs/             ${GHOST}`, ''].join('\n'),
   );
-  // A vendored action cannot point at its own images; TURFWAR_E2E_ASSETS stands in for the action's repository.
-  const assets = process.env.TURFWAR_E2E_ASSETS;
-  const images = assets
-    ? [
-        'glyphs:',
-        ...['approved', 'group-approved', 'partly-approved', 'stale', 'needs-review', 'merged'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
-        'pills:',
-        ...['approved', 'partly-approved', 'stale', 'needs-review'].flatMap((name) => [
-          `  ${name.replace('-', '_')}:`,
-          `    light: ${assets}/pill-${name}-light.svg`,
-          `    dark: ${assets}/pill-${name}-dark.svg`,
-        ]),
-        `file_icon: ${assets}/file.svg`,
-      ]
-    : [];
-  const config = (required: number) =>
-    ['labels: all', 'teams:', `  "${TEAM}": [${USER}]`, 'require:', `  "${TEAM}": ${required}`, ...images, ''].join('\n');
-  write('.github/turfwar.yml', config(2));
+  // One team, with the user as its only member: the token cannot read the sandbox's teams.
+  write('.github/turfwar.yml', ['teams:', `  "${TEAM}": [${USER}]`, ''].join('\n'));
   write(
     '.github/workflows/turfwar.yml',
     `name: turfwar
@@ -264,7 +246,6 @@ on:
 permissions:
   contents: ${IMAGE_BRANCH ? 'write' : 'read'}
   pull-requests: write
-  issues: write
 concurrency:
   group: turfwar-\${{ github.event.pull_request.number || inputs.pr || 'all' }}
 jobs:
@@ -359,10 +340,9 @@ jobs:
     const coreState = readState(corePull?.body ?? null);
     expectThat('every map lists the stack bottom first', [corePull, wiringPull, docsPull].every((pull) => JSON.stringify(readState(pull?.body ?? null)?.stack) === JSON.stringify([core, wiring, docs])));
     expectThat(`#${core}: @${USER} needs review`, status(coreState, `@${USER}`)?.kind === 'wait');
-    expectThat(`#${core}: ${TEAM} needs review, 2 required`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 2);
+    expectThat(`#${core}: ${TEAM} needs review, one approval`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 1);
     if (!IMAGE_BRANCH) expectThat(`#${core}: marked as the current column`, (corePull?.body ?? '').includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") (this PR)`), corePull?.body ?? '');
     expectThat(`#${wiring}: ${GHOST} owns the runbook`, status(readState(wiringPull?.body ?? null), GHOST)?.kind === 'wait');
-    expectThat(`#${core}: labels for every owner that owes a review`, JSON.stringify(labels(corePull as Pull)) === JSON.stringify([`needs:${USER}`, 'needs:security']), JSON.stringify(labels(corePull as Pull)));
     expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);
   }
 
@@ -372,13 +352,12 @@ jobs:
   {
     const corePull = await getPull(core);
     const coreState = readState(corePull.body);
-    expectThat(`#${core}: ${TEAM} partly approved, 1 of 2`, status(coreState, TEAM)?.kind === 'part' && status(coreState, TEAM)?.have === 1);
-    expectThat(`#${core}: needs:${USER} label removed, needs:security kept`, JSON.stringify(labels(corePull)) === JSON.stringify(['needs:security']), JSON.stringify(labels(corePull)));
+    expectThat(`#${core}: ${TEAM} approved through its member`, status(coreState, TEAM)?.kind === 'ok');
     const notes = await comments(core);
     expectThat(`#${core}: no comment for an approval`, notes.length === 0, String(notes.length));
     const wiringPull = await getPull(wiring);
     if (IMAGE_BRANCH) expectThat(`#${wiring}: the map is a picture, its links beside it`, /<details[^>]*><summary><picture>/.test(wiringPull.body ?? ''), wiringPull.body ?? '');
-    else expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
+    else expectThat(`#${wiring}: the stack grid shows #${core} approved`, glyphBefore(wiringPull.body, 'ok', `[1st (#${core})]`), wiringPull.body ?? '');
   }
 
   console.log(`\n3. ${USER} approves #${wiring}`);
@@ -406,8 +385,7 @@ jobs:
   {
     const corePull = await getPull(core);
     expectThat(`#${core}: bucket.go marked as changed since the approval`, (IMAGE_BRANCH ? /alt="pkg\/ratelimit\/bucket\.go[^"]*"[^]*?alt="changed since [0-9a-f]{7}(: [^"]*)?"/ : /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since [0-9a-f]{7}\b/).test(corePull.body ?? ''), corePull.body ?? '');
-    expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
-    expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
+    expectThat(`#${core}: ${TEAM} still approved (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'ok');
     const staleNotes = await comments(core);
     expectThat(`#${core}: one comment, for the approval that went stale`, staleNotes.length === 1 && (staleNotes[0]?.includes('no longer cover') ?? false), staleNotes.join('\n---\n'));
     expectThat(`#${wiring}: approval carried over the restack`, status(readState((await getPull(wiring)).body), `@${USER}`)?.kind === 'ok');
@@ -424,25 +402,10 @@ jobs:
   expectThat('descriptions unchanged', before.every((pull, index) => pull.body === after[index]?.body));
   expectThat('no new notes', notesBefore.every((noteBodies, index) => noteBodies.length === notesAfter[index]?.length));
 
-  console.log(`\n6. ${USER} approves #${core} again; the config drops the second required approval`);
+  console.log(`\n6. ${USER} approves #${core} again`);
   await api(`/repos/${FULL}/pulls/${core}/reviews`, { method: 'POST', body: { event: 'APPROVE', body: 'Re-checked bucket.go.' } });
   await until(`#${core} approved again`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'ok');
-  expectThat(
-    `#${core}: ${TEAM} has 1 of 2 approvals`,
-    JSON.stringify(status(readState((await getPull(core)).body), TEAM)) === JSON.stringify({ kind: 'part', have: 1, need: 2 }),
-  );
-  git(['checkout', '-q', 'main']);
-  write('.github/turfwar.yml', config(1));
-  commit('One security approval is enough');
-  push('main:main');
-  await dispatch('turfwar.yml', { pr: 'all' });
-  await until(`#${core} ready to merge`, async () =>
-    IMAGE_BRANCH
-      ? Object.values(readState((await getPull(core)).body)?.statuses ?? {}).every((s) => s.kind === 'ok')
-      : ((await getPull(wiring)).body?.includes('ready to merge') ?? false),
-  );
   expectThat(`#${core}: every group approved`, Object.values(readState((await getPull(core)).body)?.statuses ?? {}).every((s) => s.kind === 'ok'));
-  expectThat(`#${core}: no needs: labels left`, labels(await getPull(core)).length === 0);
 
   console.log(`\n7. #${core} lands; GitHub retargets #${wiring} to main`);
   await api(`/repos/${FULL}/pulls/${core}/merge`, { method: 'PUT', body: { merge_method: 'merge' } });

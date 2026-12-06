@@ -12,7 +12,7 @@ const CODEOWNERS = [
   '/docs/             @dana',
 ].join('\n');
 
-const CONFIG = ['labels: teams', 'require:', '  "@acme/security": 2'].join('\n');
+const CONFIG = 'notes: true';
 
 const sha = (name: string) => name.padEnd(40, '0');
 
@@ -70,7 +70,7 @@ function singlePull() {
 }
 
 describe('one pull request', () => {
-  it('writes the map under the author text, labels teams that owe a review, and posts no note the first time', async () => {
+  it('writes the map under the author text, and posts no note the first time', async () => {
     const pull = singlePull();
     await refresh(github, [10], OPTIONS);
     expect(pull.body?.startsWith('Adds a token bucket.\n\nCloses #3.\n\n<!-- turfwar:start -->')).toBe(true);
@@ -78,9 +78,9 @@ describe('one pull request', () => {
     expect(pull.body).toContain('by <a href="https://github.com/veracioux/turfwar">turfwar</a> · head `a100000`');
     expect(pull.body).toContain('needs review from <code>@kim</code> or <code>@luis</code>');
     expect(pull.body).not.toContain('#### This');
-    expect(pull.labels.sort()).toEqual(['needs:payments', 'needs:platform', 'needs:security']);
     expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
-    expect(readState(pull.body)?.statuses['@acme/security']).toEqual({ kind: 'wait', have: 0, need: 2 });
+    // CODEOWNERS asks one approval of any owner: so does turfwar.
+    expect(readState(pull.body)?.statuses['@acme/security']).toEqual({ kind: 'wait', have: 0, need: 1 });
   });
 
   it('writes nothing on a second run when nothing changed, even though the clock moved', async () => {
@@ -91,12 +91,12 @@ describe('one pull request', () => {
     expect(github.writes.length).toBe(writesAfterFirst);
   });
 
-  it('on an approval: the group turns green and its label goes, with no comment: GitHub shows approvals', async () => {
+  it('on an approval: the group turns green, with no comment: GitHub shows approvals', async () => {
     const pull = singlePull();
     await refresh(github, [10], OPTIONS);
     pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
-    expect(pull.labels.sort()).toEqual(['needs:platform', 'needs:security']);
+    expect(readState(pull.body)?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
   });
 
@@ -122,21 +122,23 @@ describe('one pull request', () => {
     expect(pull.body).not.toContain('before the latest push');
     expect(pull.body).toContain(`changed since HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
     expect(pull.body).not.toContain('diff since approval');
-    expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
     expect(note?.kind === 'comment' && note.body).toContain('Stale · <samp><span>@</span>acme/platform</samp>');
     expect(note?.kind === 'comment' && note.body).toContain('<code>pkg/bucket.go</code>');
   });
 
-  it('lists owner groups by the attention they need: stale, needs review, partly approved, approved', async () => {
+  it('lists owner groups by the attention they need: stale, needs review, approved', async () => {
     const pull = singlePull();
     pull.reviews.push(
       { user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
-      { user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
+      { user: 'ravi', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
     );
+    pull.headSha = sha('a2');
+    pull.commits = [sha('a1'), sha('a2')];
+    tree(sha('a2'), { 'services/checkout/handler.go': 'h1', 'pkg/bucket.go': 'b2', 'config/secrets/redis.yaml': 'r1' });
     await refresh(github, [10], OPTIONS);
     const order = [...(pull.body ?? '').matchAll(/<b><samp><span>@<\/span>([^<]+)<\/samp><\/b>/g)].map((match) => match[1]);
-    // payments approved, security 1 of 2, platform untouched.
+    // platform stale (bucket.go changed), security untouched, payments approved.
     expect(order).toEqual(['acme/platform', 'acme/security', 'acme/payments']);
   });
 
@@ -183,11 +185,8 @@ describe('one pull request', () => {
     const pull = singlePull();
     // The author is in payments: luis is the only one left who can approve it.
     pull.author = 'kim';
-    pull.reviews.push({ user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
     expect(pull.body).toContain('needs review from @luis');
-    // Security needs two: sam approved, noor is the last.
-    expect(pull.body).toContain('<code>@sam</code> approved · 1 more from @noor');
     expect(pull.body).toContain('needs review from <code>@ravi</code> or <code>@mei</code>');
 
     github.textByRef.get('main')!['.github/turfwar.yml'] = 'mention_lone_members: false\n';
@@ -206,7 +205,6 @@ describe('one pull request', () => {
     singlePull();
     const outcomes = await refresh(github, [10], { ...OPTIONS, dryRun: true });
     expect(outcomes[0]?.mapMarkdown).toContain('Code-owner review map');
-    expect(outcomes[0]?.labelsAdded).toHaveLength(3);
     expect(github.writes).toEqual([]);
   });
 
@@ -239,10 +237,8 @@ describe('with an image branch', () => {
   it('names the one person who can still approve in text under the picture, which cannot mention', async () => {
     const pull = singlePull();
     pull.author = 'kim';
-    pull.reviews.push({ user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], IMAGES);
     expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6" align="absmiddle"></picture></summary><sub>Waiting on @luis</sub><br>');
-    expect(pull.body).toContain('· @sam approved · 1 more" align="absmiddle"></picture></summary><sub>Waiting on @noor</sub><br>');
     // Two who could still approve: named in the picture, no line.
     expect(pull.body).toContain('needs review from @ravi or @mei" align="absmiddle"></picture></summary><a ');
     expect(pull.body).not.toContain('Waiting on @ravi');
@@ -491,7 +487,7 @@ describe('with the map in a comment', () => {
     await refresh(github, [10], OPTIONS);
     expect(mapComments(10)).toEqual([first as IssueComment]);
     expect(first?.body).toContain('approved by <code>@kim</code> at HEAD');
-    expect(github.writes.map((write) => write.kind)).toEqual(['editComment', 'removeLabel']);
+    expect(github.writes.map((write) => write.kind)).toEqual(['editComment']);
   });
 
   it('with bump, posts a changed map anew and deletes the old one, so it is always the latest comment', async () => {
@@ -511,7 +507,7 @@ describe('with the map in a comment', () => {
     expect(mapComments(10)).toHaveLength(1);
     expect(comments[comments.length - 1]).toBe(mapComments(10)[0]);
     expect(comments[comments.length - 1]?.body).toContain('approved by <code>@kim</code> at HEAD');
-    expect(github.writes.map((write) => write.kind)).toEqual(['comment', 'deleteComment', 'removeLabel']);
+    expect(github.writes.map((write) => write.kind)).toEqual(['comment', 'deleteComment']);
   });
 
   it('moves a map out of the description when the config moves it to a comment', async () => {

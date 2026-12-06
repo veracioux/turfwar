@@ -9,7 +9,7 @@ branding:
 inputs:
   token:
     description: >-
-      Token for reading the pull request and writing its description, labels and comments. Reading
+      Token for reading the pull request and writing its description and comments. Reading
       team members needs one that can read the organization's teams; otherwise list them in the config.
     default: ${{ github.token }}
   config:

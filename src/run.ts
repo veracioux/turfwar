@@ -3,7 +3,7 @@
  * the map for every open pull request in that stack, and write what changed.
  */
 import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCodeowners } from './codeowners.js';
-import { type Config, defaultConfig, parseConfig, requiredApprovals } from './config.js';
+import { type Config, defaultConfig, parseConfig } from './config.js';
 import type { GitHub, IssueComment, OpenPull, PullInfo } from './github.js';
 import { BranchImages, type ImageSink, branchRawUrl, publishImages } from './images.js';
 import { PATH_SUFFIX_DEPTH, type PathSuffixCounts, countPathSuffixes, pathLabeler } from './pathLabel.js';
@@ -44,8 +44,6 @@ export interface RunOptions {
 export interface Outcome {
   number: number;
   isMapWritten: boolean;
-  labelsAdded: string[];
-  labelsRemoved: string[];
   noteText: string | null;
   mapMarkdown: string;
 }
@@ -83,21 +81,6 @@ function standingReviews(reviews: readonly Review[]): Review[] {
     byUser.set(review.user.toLowerCase(), review);
   }
   return [...byUser.values()];
-}
-
-export function labelsFor(model: PrModel, config: Config): string[] {
-  if (config.labels === 'none') return [];
-  const labels = new Set<string>();
-  for (const group of model.groups) {
-    if (group.kind === 'ok') continue;
-    for (const owner of group.owners) {
-      if (!owner.startsWith('@')) continue;
-      const isTeam = owner.includes('/');
-      if (config.labels === 'teams' && !isTeam) continue;
-      labels.add(config.labelPrefix + (isTeam ? owner.slice(owner.indexOf('/') + 1) : owner.slice(1)));
-    }
-  }
-  return [...labels].sort();
 }
 
 export async function refresh(github: GitHub, targets: readonly number[] | 'all', options: RunOptions): Promise<Outcome[]> {
@@ -282,7 +265,8 @@ async function refreshStack(
     for (const key of teamKeys) members.set(key, (await caches.teamMembers(key)) ?? config.teams[key] ?? null);
 
     const model = buildModel(data, codeowners, {
-      required: (groupKey) => requiredApprovals(config, groupKey),
+      // CODEOWNERS asks one approval of an owner group; turfwar asks no more.
+      required: () => 1,
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null,
     });
     const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
@@ -340,7 +324,7 @@ async function refreshStack(
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member) as string;
     const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
-    const outcome: Outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
+    const outcome: Outcome = { number: member, isMapWritten: false, noteText: null, mapMarkdown };
 
     // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
     // approval that no longer covers the files: the one change worth a comment, once per head.
@@ -357,10 +341,6 @@ async function refreshStack(
           : 'in the comment above';
       if (unnoted.length > 0) outcome.noteText = renderNote(model, unnoted, config, mapIs);
     }
-    const wantedLabels = labelsFor(model, config);
-    const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));
-    outcome.labelsAdded = wantedLabels.filter((label) => !currentLabels.includes(label));
-    outcome.labelsRemoved = currentLabels.filter((label) => !wantedLabels.includes(label));
 
     if (!options.dryRun) {
       try {
@@ -391,8 +371,6 @@ async function refreshStack(
         } else if (mapComment) {
           await github.deleteComment(mapComment.id);
         }
-        if (outcome.labelsAdded.length > 0) await github.addLabels(member, outcome.labelsAdded);
-        for (const label of outcome.labelsRemoved) await github.removeLabel(member, label);
       } catch (error) {
         options.log.warning(`#${member}: could not write to the pull request: ${String(error)}`);
       }
