@@ -1,4 +1,4 @@
-name: turfwar
+name: turfwar code-owner review map
 description: >-
   Maps a pull request, and the stack it sits in, by code owner: which files each owner group has
   to review, where each group stands, and whose approval went stale.
