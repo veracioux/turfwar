@@ -397,7 +397,7 @@ jobs:
   await until(`#${core} stale for @${USER}`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'stale');
   {
     const corePull = await getPull(core);
-    expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/samp>.*changed since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
+    expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
     expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
     expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
     expectThat(`#${wiring}: approval carried over the restack`, status(readState((await getPull(wiring)).body), `@${USER}`)?.kind === 'ok');

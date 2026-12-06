@@ -7712,11 +7712,11 @@ function fileLine(file, model, context) {
   let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
-    line += ` · ${glyph(config, "stale")} changed since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
-    if (stats)
-      line += `: +${stats.additions} −${stats.deletions}`;
     const diff = isInBranch ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
-    line += ` · ${link(diff, "diff since approval")}`;
+    const changed = stats ? "changed" : link(diff, "changed");
+    line += ` · ${glyph(config, "stale")} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+    if (stats)
+      line += `: ${link(diff, `+${stats.additions} −${stats.deletions}`)}`;
   }
   if (file.unresolvedThreads > 0)
     line += ` · \uD83D\uDCAC ${file.unresolvedThreads} unresolved`;

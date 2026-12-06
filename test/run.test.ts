@@ -119,7 +119,8 @@ describe('one pull request', () => {
     expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
     expect(pull.body).toContain('ravi approved at HEAD~1, before the latest push');
-    expect(pull.body).toContain(`changed since ravi approved at HEAD~1: +6 −2 · <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">diff since approval</a>`);
+    expect(pull.body).toContain(`changed since ravi approved at HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
+    expect(pull.body).not.toContain('diff since approval');
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
     expect(note?.kind === 'comment' && note.body).toContain('Stale · <samp><span>@</span>acme/platform</samp>');
@@ -246,10 +247,9 @@ describe('a stack', () => {
     await refresh(github, [101], OPTIONS);
 
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
-    expect(core.body).toContain('changed since ravi approved at c100000 (before a force-push)');
+    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since ravi approved at c100000 (before a force-push)`);
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(wiring.body).toContain('approved by kim before a force-push<');
-    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">diff since approval</a>`);
     expect(core.body).not.toContain('[!NOTE]');
   });
 
