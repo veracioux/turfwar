@@ -170,9 +170,19 @@ export const userText = (login: string) => `@${login}`;
  */
 export function describeGroup(
   group: GroupView,
-  { mention = false, user = userText }: { mention?: boolean; user?: (login: string) => string } = {},
+  {
+    mention = false,
+    user = userText,
+    isSoleNamedApart = false,
+  }: {
+    mention?: boolean;
+    user?: (login: string) => string;
+    /** The one person who can still approve is named next to this line (`Waiting on @x`): leave them out. */
+    isSoleNamedApart?: boolean;
+  } = {},
 ): string {
   const sole = group.soleReviewer;
+  const leaveOutSole = isSoleNamedApart && sole !== null;
   const name = (login: string) => (mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${escapeHtml(login)}` : user(login));
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
@@ -191,6 +201,7 @@ export function describeGroup(
     case 'part': {
       // `sam approved · 1 more from noor`: who is in, and how many more from whom.
       const more = `${group.need - group.have} more`;
+      if (leaveOutSole) return `${allOf(fresh.map((approval) => name(approval.user)))} approved · ${more}`;
       return `${allOf(fresh.map((approval) => name(approval.user)))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
     }
     case 'stale': {
@@ -201,6 +212,7 @@ export function describeGroup(
       return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
     default:
+      if (leaveOutSole) return '';
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers.map(name))}` : 'needs review';
   }
 }
@@ -342,7 +354,9 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
   if (model.groups.length > 0) {
     lines.push('', '<table>');
     for (const group of byAttention(model.groups)) {
-      const who = [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(', ')}`] : [])].join(' · ');
+      const who = [describeGroup(group, { isSoleNamedApart: context.config.mention }), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(', ')}`] : [])]
+        .filter(Boolean)
+        .join(' · ');
       const files = group.files.map((file) => {
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
@@ -361,7 +375,8 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
           ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`
           : '';
       // A picture cannot mention anyone: the one person who can move the group on is named in text.
-      const sole = context.config.mention && group.soleReviewer ? [`<sub>Only @${group.soleReviewer} can approve</sub>`] : [];
+      // "Waiting on", not "only … can approve": others may have approved already.
+      const sole = context.config.mention && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
       lines.push(
         `<tbody><tr><td><details${group.kind === 'ok' ? '' : ' open'}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join('<br>')}${unknownTeams}</details></td></tr></tbody>`,
       );

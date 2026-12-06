@@ -313,11 +313,11 @@ export function rowDrawing(group: GroupView, who: string): Drawing {
     const sharesLine = leftWidth + 16 + whoWidth <= ROW_WIDTH && headline.bottom <= 26;
     const whoMiddle = sharesLine ? 13 : headline.bottom + 11;
     const height = sharesLine ? 26 : headline.bottom + 22;
-    const whoText = `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
+    const whoText = !who ? '' : `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
     return svgDocument(ROW_WIDTH, height, `${group.owners.join(' or ')}`, headline.svg + whoText);
   };
   const label = { ok: 'Approved', part: 'Partly approved', stale: 'Stale', wait: 'Needs review' }[group.kind];
-  return both(draw, `${label} · ${group.owners.join(' or ')} · ${size} · +${additions} −${deletions} · ${who}`);
+  return both(draw, [label, group.owners.join(' or '), size, `+${additions} −${deletions}`, who].filter(Boolean).join(' · '));
 }
 
 /**

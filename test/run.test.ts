@@ -236,6 +236,18 @@ describe('with an image branch', () => {
   const IMAGES = { ...OPTIONS, imageBranch: 'turfwar-images' };
   const RAW = 'https://github.com/acme/shop/raw/turfwar-images/';
 
+  it('names the one person who can still approve in text under the picture, which cannot mention', async () => {
+    const pull = singlePull();
+    pull.author = 'kim';
+    pull.reviews.push({ user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], IMAGES);
+    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6" align="absmiddle"></picture></summary><sub>Waiting on @luis</sub><br>');
+    expect(pull.body).toContain('· @sam approved · 1 more" align="absmiddle"></picture></summary><sub>Waiting on @noor</sub><br>');
+    // Two who could still approve: named in the picture, no line.
+    expect(pull.body).toContain('needs review from @ravi or @mei" align="absmiddle"></picture></summary><a ');
+    expect(pull.body).not.toContain('Waiting on @ravi');
+  });
+
   it('draws the map in clickable pieces, publishes them, and only then writes the description', async () => {
     const pull = singlePull();
     pull.unresolvedByPath = { 'pkg/bucket.go': 1 };

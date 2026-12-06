@@ -8179,11 +8179,11 @@ function rowDrawing(group, who) {
     const sharesLine = leftWidth + 16 + whoWidth <= ROW_WIDTH && headline.bottom <= 26;
     const whoMiddle = sharesLine ? 13 : headline.bottom + 11;
     const height = sharesLine ? 26 : headline.bottom + 22;
-    const whoText = `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
+    const whoText = !who ? "" : `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
     return svgDocument(ROW_WIDTH, height, `${group.owners.join(" or ")}`, headline.svg + whoText);
   };
   const label = { ok: "Approved", part: "Partly approved", stale: "Stale", wait: "Needs review" }[group.kind];
-  return both(draw, `${label} · ${group.owners.join(" or ")} · ${size} · +${additions} −${deletions} · ${who}`);
+  return both(draw, [label, group.owners.join(" or "), size, `+${additions} −${deletions}`, who].filter(Boolean).join(" · "));
 }
 function fileDrawing(file, label) {
   const folders = label?.folders ?? "";
@@ -8292,8 +8292,13 @@ function listOf(names, conjunction) {
 }
 var userHtml = (login) => `<code>@${escapeHtml(login)}</code>`;
 var userText = (login) => `@${login}`;
-function describeGroup(group, { mention = false, user = userText } = {}) {
+function describeGroup(group, {
+  mention = false,
+  user = userText,
+  isSoleNamedApart = false
+} = {}) {
   const sole = group.soleReviewer;
+  const leaveOutSole = isSoleNamedApart && sole !== null;
   const name = (login) => mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${escapeHtml(login)}` : user(login);
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
@@ -8307,6 +8312,8 @@ function describeGroup(group, { mention = false, user = userText } = {}) {
     }
     case "part": {
       const more = `${group.need - group.have} more`;
+      if (leaveOutSole)
+        return `${allOf(fresh.map((approval) => name(approval.user)))} approved · ${more}`;
       return `${allOf(fresh.map((approval) => name(approval.user)))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
     }
     case "stale": {
@@ -8317,6 +8324,8 @@ function describeGroup(group, { mention = false, user = userText } = {}) {
       return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
     default:
+      if (leaveOutSole)
+        return "";
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers.map(name))}` : "needs review";
   }
 }
@@ -8418,7 +8427,7 @@ function renderMapImage(model, state, context, images) {
   if (model.groups.length > 0) {
     lines.push("", "<table>");
     for (const group of byAttention(model.groups)) {
-      const who = [describeGroup(group), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(", ")}`] : []].join(" · ");
+      const who = [describeGroup(group, { isSoleNamedApart: context.config.mention }), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(", ")}`] : []].filter(Boolean).join(" · ");
       const files = group.files.map((file) => {
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
@@ -8433,7 +8442,7 @@ function renderMapImage(model, state, context, images) {
         return line;
       });
       const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
-      const sole = context.config.mention && group.soleReviewer ? [`<sub>Only @${group.soleReviewer} can approve</sub>`] : [];
+      const sole = context.config.mention && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
       lines.push(`<tbody><tr><td><details${group.kind === "ok" ? "" : " open"}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join("<br>")}${unknownTeams}</details></td></tr></tbody>`);
     }
     lines.push("</table>");
