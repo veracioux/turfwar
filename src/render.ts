@@ -365,7 +365,15 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
 
   const lines = [START_MARKER, picture(headDrawing(input), wide)];
   const stack = stackDrawing(input);
-  if (stack) lines.push('', picture(stack, wide));
+  if (stack) {
+    // The grid's rows one under another, flush (`align="top"` leaves no gap under a picture): each
+    // other pull request's row links to it.
+    const rows = stack.rows.map(({ drawing, number }) => {
+      const drawn = picture(drawing, `${wide} align="top"`);
+      return number === null ? drawn : `<a href="${pullUrl(context, number)}">${drawn}</a>`;
+    });
+    lines.push('', picture(stack.title, wide), '', `<p>${rows.join('<br>')}</p>`, '', picture(stack.after, wide));
+  }
 
   if (model.groups.length > 0) {
     lines.push('', '<table>');

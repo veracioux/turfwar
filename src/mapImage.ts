@@ -193,63 +193,126 @@ export function headDrawing(input: MapImageInput): Drawing {
   return both(draw, inStack ? `Code-owner review map · head ${model.headSha.slice(0, 7)}` : `Code-owner review map · ${summaryOf(model)}`);
 }
 
-/** The stack's owner × pull request grid, the legend, then "This PR" and its summary. */
-export function stackDrawing(input: MapImageInput): Drawing | null {
+/** One row of the stack grid: its picture, and the pull request it links to (null: the heading row, or this PR). */
+export interface GridRow {
+  drawing: Drawing;
+  number: number | null;
+}
+
+/**
+ * The stack in three parts: its title; the grid, a picture per row (the owner groups' heading, then
+ * one per pull request, bottom of the stack first) so each pull request's row can sit in a link to
+ * it; and the legend, "This PR" and its summary. Every row is {@link MAP_WIDTH} wide with the same
+ * columns, so the rows line up at any size GitHub shows them.
+ */
+export function stackDrawing(input: MapImageInput): { title: Drawing; rows: GridRow[]; after: Drawing } | null {
   const { model } = input;
   const entries = input.stack && input.stack.length > 1 ? input.stack : null;
   if (!entries) return null;
   const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+  const position = entries.findIndex((entry) => entry.number === model.number);
+  const merged = entries.filter((entry) => entry.state === 'merged').map(label);
 
-  const draw = (theme: Theme) => {
-    const text = TEXT[theme];
+  const width = MAP_WIDTH;
+  const ownerKeys = stackRows(entries);
+  const labelWidth = Math.max(150, ...entries.map((entry) => 16 + 6 + Math.ceil(textWidth(label(entry), 13, { bold: true })) + (entry.number === model.number ? 4 + Math.ceil(textWidth('(this PR)', 12)) : 0) + 24));
+  const columnWidth = Math.floor((width - labelWidth) / Math.max(1, ownerKeys.length));
+  const columnLeft = (index: number) => labelWidth + index * columnWidth;
+  const headingHeight = 44;
+  const rowHeight = 32;
+
+  /** The grid's frame for one row: sides, the separator above it, rounded corners at the ends. */
+  const frame = (theme: Theme, height: number, place: 'top' | 'middle' | 'bottom', fill: string | null) => {
     const palette = PALETTE[theme];
-    const width = MAP_WIDTH;
-    const parts: string[] = [flow([textPiece('Stack', { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
-    let y = 30;
+    const r = 6;
+    const right = width - 0.5;
+    const bottom = height - 0.5;
+    const top = place === 'top' ? 0.5 : 0;
+    const shape =
+      place === 'top'
+        ? `M0.5 ${height} V${r + 0.5} a${r} ${r} 0 0 1 ${r} -${r} H${right - r} a${r} ${r} 0 0 1 ${r} ${r} V${height}`
+        : place === 'bottom'
+          ? `M0.5 0 V${bottom - r} a${r} ${r} 0 0 0 ${r} ${r} H${right - r} a${r} ${r} 0 0 0 ${r} -${r} V0`
+          : `M0.5 0 V${height} M${right} 0 V${height}`;
+    const area =
+      place === 'top'
+        ? `M0.5 ${height} V${r + 0.5} a${r} ${r} 0 0 1 ${r} -${r} H${right - r} a${r} ${r} 0 0 1 ${r} ${r} V${height} Z`
+        : place === 'bottom'
+          ? `M0.5 0 V${bottom - r} a${r} ${r} 0 0 0 ${r} ${r} H${right - r} a${r} ${r} 0 0 0 ${r} -${r} V0 Z`
+          : `M0.5 0 H${right} V${height} H0.5 Z`;
+    return [
+      fill ? `<path d="${area}" fill="${fill}"/>` : '',
+      // The line above every row but the heading: the heading's bottom edge, or the row before's.
+      place === 'top' ? '' : `<line x1="0" y1="${top + 0.5}" x2="${width}" y2="${top + 0.5}" stroke="${palette.border}"/>`,
+      `<path d="${shape}" fill="none" stroke="${palette.border}"/>`,
+      `<line x1="${labelWidth + 0.5}" y1="0" x2="${labelWidth + 0.5}" y2="${height}" stroke="${palette.border}"/>`,
+    ].join('');
+  };
 
-    const ownerKeys = stackRows(entries);
-    const ownerWidth = Math.max(170, ...ownerKeys.map((key) => Math.ceil(textWidth(key.split(' ').join(' or '), 13, { mono: true })) + 28));
-    const columnWidth = (width - ownerWidth) / entries.length;
-    const headerHeight = 36;
-    const rowHeight = 32;
-    const gridHeight = headerHeight + ownerKeys.length * rowHeight;
-    const grid: string[] = [
-      `<rect x="0.5" y="${y + 0.5}" width="${width - 1}" height="${gridHeight - 1}" rx="6" fill="none" stroke="${palette.border}"/>`,
-      `<path d="M0.5 ${y + headerHeight} V${y + 6.5} a6 6 0 0 1 6 -6 H${width - 6.5} a6 6 0 0 1 6 6 V${y + headerHeight} Z" fill="${palette.subtle}"/>`,
-      `<line x1="0" y1="${y + headerHeight}" x2="${width}" y2="${y + headerHeight}" stroke="${palette.border}"/>`,
-    ];
-    ownerKeys.forEach((_key, index) => {
-      if (index % 2 === 1)
-        grid.push(`<rect x="1" y="${y + headerHeight + index * rowHeight}" width="${width - 2}" height="${rowHeight}" fill="${palette.subtle}"${index === ownerKeys.length - 1 ? ' rx="5"' : ''}/>`);
-    });
-    for (let column = 0; column < entries.length; column++) {
-      const x = ownerWidth + column * columnWidth;
-      grid.push(`<line x1="${x}" y1="${y}" x2="${x}" y2="${y + gridHeight}" stroke="${palette.border}"/>`);
-    }
-    grid.push(flow([textPiece('Owner', { size: 13, fill: text.fg, bold: true })], 12, ownerWidth, y + 6, 24).svg);
-    entries.forEach((entry, column) => {
-      const left = ownerWidth + column * columnWidth + 10;
-      const isCurrent = entry.number === model.number;
-      const mark = entry.state === 'merged' ? MERGE_ICON(palette.merged) : statusIcon(LEVEL_KIND[levelOf(entry.statuses)], theme, true);
-      const header: Piece[] = [iconPiece(mark, 16), textPiece(label(entry), { size: 13, fill: palette.accent, bold: isCurrent })];
-      if (isCurrent) header.push(textPiece('(this PR)', { size: 12, fill: text.muted }, 4));
-      grid.push(flow(header, left, left + columnWidth - 14, y + 6, 24).svg);
-    });
+  const heading = (theme: Theme) => {
+    const text = TEXT[theme];
+    const parts = [frame(theme, headingHeight, 'top', PALETTE[theme].subtle)];
+    parts.push(flow([textPiece('Pull request', { size: 13, fill: text.fg, bold: true })], 12, labelWidth, (headingHeight - 24) / 2, 24).svg);
     ownerKeys.forEach((key, index) => {
-      const top = y + headerHeight + index * rowHeight;
-      grid.push(flow([textPiece(key.split(' ').join(' or '), { size: 13, fill: text.fg, mono: true })], 12, ownerWidth - 8, top + 4, 24).svg);
-      entries.forEach((entry, column) => {
-        const left = ownerWidth + column * columnWidth + 12;
-        const status = entry.statuses[key];
-        const cell: Piece[] = !status
-          ? [textPiece('—', { size: 13, fill: text.muted })]
-          : [iconPiece(statusIcon(status.kind, theme, false), 16), ...(status.kind === 'part' ? [textPiece(`${status.have}/${status.need}`, { size: 13, fill: text.fg }, 5)] : [])];
-        grid.push(flow(cell, left, left + columnWidth - 16, top + 4, 24).svg);
+      // An owner's name in its column: whole when it fits, else its organization over its team.
+      const name = key.split(' ').join(' or ');
+      const room = columnWidth - 16;
+      const fits = textWidth(name, 12, { mono: true }) <= room;
+      const slash = name.indexOf('/');
+      const lines = fits || slash < 0 ? [name] : [name.slice(0, slash + 1), name.slice(slash + 1)];
+      lines.forEach((line, lineIndex) => {
+        const lineWidth = Math.min(room, Math.ceil(textWidth(line, 12, { mono: true })));
+        const middle = lines.length === 1 ? headingHeight / 2 : headingHeight / 2 + (lineIndex === 0 ? -7 : 8);
+        parts.push(
+          `<text x="${columnLeft(index) + 10}" y="${middle + 4.3}" font-family="${MONO}" font-size="12" font-weight="600" fill="${lineIndex === 0 && lines.length > 1 ? text.muted : text.fg}" textLength="${lineWidth}" lengthAdjust="spacingAndGlyphs">${escapeXml(line)}</text>`,
+        );
       });
     });
-    parts.push(grid.join(''));
-    y += gridHeight + 10;
+    return svgDocument(width, headingHeight, 'Owner groups', parts.join(''));
+  };
 
+  const row = (entry: StackEntry, index: number) => (theme: Theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const isLast = index === entries.length - 1;
+    const height = rowHeight + (isLast ? 1 : 0);
+    const parts = [frame(theme, height, isLast ? 'bottom' : 'middle', index % 2 === 1 ? palette.subtle : null)];
+    const isCurrent = entry.number === model.number;
+    const mark = entry.state === 'merged' ? MERGE_ICON(palette.merged) : statusIcon(LEVEL_KIND[levelOf(entry.statuses)], theme, true);
+    const head: Piece[] = [iconPiece(mark, 16), textPiece(label(entry), { size: 13, fill: palette.accent, bold: isCurrent })];
+    if (isCurrent) head.push(textPiece('(this PR)', { size: 12, fill: text.muted }, 4));
+    parts.push(flow(head, 12, labelWidth - 6, 4, 24).svg);
+    ownerKeys.forEach((key, column) => {
+      const left = columnLeft(column) + 12;
+      const status = entry.statuses[key];
+      const cell: Piece[] = !status
+        ? [textPiece('—', { size: 13, fill: text.muted })]
+        : [iconPiece(statusIcon(status.kind, theme, false), 16), ...(status.kind === 'part' ? [textPiece(`${status.have}/${status.need}`, { size: 13, fill: text.fg }, 5)] : [])];
+      parts.push(flow(cell, left, left + columnWidth - 16, 4, 24).svg);
+    });
+    return svgDocument(width, height, label(entry), parts.join(''));
+  };
+
+  const statusWords = (entry: StackEntry) =>
+    ownerKeys.map((key) => `${key}: ${entry.statuses[key] ? KIND_WORDS[entry.statuses[key].kind] : 'no files'}`).join(', ');
+  const rows: GridRow[] = [
+    { drawing: both(heading, `Owner groups: ${ownerKeys.join(', ')}`), number: null },
+    ...entries.map((entry, index) => {
+      const heading = `${label(entry)}${entry.state === 'merged' ? ', merged' : ''}${entry.number === model.number ? ' (this PR)' : ''}`;
+      return { drawing: both(row(entry, index), `${heading}: ${statusWords(entry)}`), number: entry.number === model.number ? null : entry.number };
+    }),
+  ];
+
+  const title = both(
+    (theme) => svgDocument(width, 26, 'Stack', flow([textPiece('Stack', { size: 14, fill: TEXT[theme].fg, bold: true })], 0, width, 0, 22).svg),
+    `Stack: owners by pull request.${merged.length ? ` Merged: ${merged.join(', ')}.` : ''} This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`,
+  );
+
+  const after = (theme: Theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const parts: string[] = [];
+    let y = 6;
     const legend: Piece[] = [];
     const legendEntry = (drawing: string, words: string) => legend.push(iconPiece(drawing, 14, 12), textPiece(words, { size: 12, fill: text.muted }, 4));
     // Only the marks the grid shows.
@@ -265,27 +328,26 @@ export function stackDrawing(input: MapImageInput): Drawing | null {
     parts.push(legendLine.svg);
     y = legendLine.bottom + 12;
 
-    const position = entries.findIndex((entry) => entry.number === model.number);
-    const heading = flow(
+    const thisPr = flow(
       [textPiece(`This PR · ${ordinal(position + 1)} (#${model.number})`, { size: 14, fill: text.fg, bold: true }), textPiece(summaryOf(model), { size: 13, fill: text.muted }, 10)],
       0,
       width,
       y,
       24,
     );
-    parts.push(heading.svg);
-    y = heading.bottom + 4;
+    parts.push(thisPr.svg);
+    y = thisPr.bottom + 4;
     if (isEveryGroupApproved(model)) {
       const drawn = banner(theme, y + 4, width);
       parts.push(drawn.svg);
       y += drawn.height + 4;
     }
-    return svgDocument(width, y + 2, 'Stack', parts.join(''));
+    return svgDocument(width, y + 2, `This PR · ${ordinal(position + 1)} (#${model.number})`, parts.join(''));
   };
-  const position = entries.findIndex((entry) => entry.number === model.number);
-  const merged = entries.filter((entry) => entry.state === 'merged').map(label);
-  return both(draw, `Stack: owners by pull request.${merged.length ? ` Merged: ${merged.join(', ')}.` : ''} This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
+  return { title, rows, after: both(after, `This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`) };
 }
+
+const KIND_WORDS: Record<Kind, string> = { ok: 'approved', part: 'partly approved', stale: 'stale', wait: 'needs review' };
 
 /** The width an owner group's headline is drawn at: it sits in a table cell, after a disclosure marker. */
 export const ROW_WIDTH = 700;

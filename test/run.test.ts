@@ -445,6 +445,11 @@ describe('a stack', () => {
     // Drawn, the map says the same in its alt text.
     await refresh(github, [102], { ...OPTIONS, imageBranch: 'turfwar-images' });
     expect(wiring.body).toContain('alt="Stack: owners by pull request. Merged: 1st (#101). This PR · 2nd (#102)');
+    // The grid is a picture per column: each other pull request's column links to it, this one's does not.
+    expect(wiring.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/101"><picture>[^]*?alt="1st \(#101\), merged: /);
+    expect(wiring.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/103"><picture>[^]*?alt="3rd \(#103\): /);
+    expect(wiring.body).not.toContain('<a href="https://github.com/acme/shop/pull/102"><picture>');
+    expect(wiring.body).toMatch(/<p>(<a href="[^"]+">)?<picture>[^]*<\/picture>(<\/a>)?<\/p>/);
     expect(wiring.body).not.toContain('Next to land');
   });
 });
