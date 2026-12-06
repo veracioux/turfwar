@@ -23,6 +23,8 @@ const WORK = join(ROOT, '.tmp', 'sandbox');
 const RUN = `e2e-${Date.now().toString(36)}`;
 const TEAM = '@turfwar-sandbox/security';
 const GHOST = '@turfwar-docs-owner-x7';
+/** Draw rows and changing pills as images, published to this branch of the sandbox. */
+const IMAGE_BRANCH = process.env.TURFWAR_E2E_IMAGE_BRANCH ?? '';
 
 if (!TOKEN || !USER) {
   console.error('Set TURFWAR_E2E_TOKEN and TURFWAR_E2E_USER: the sandbox account and its token (e.g. `gh auth token --user <sandbox-user>`).');
@@ -254,7 +256,7 @@ on:
         description: Pull request numbers, or "all"
         default: all
 permissions:
-  contents: read
+  contents: ${IMAGE_BRANCH ? 'write' : 'read'}
   pull-requests: write
   issues: write
 concurrency:
@@ -269,7 +271,7 @@ jobs:
       - uses: ./.github/actions/turfwar
         with:
           pr: \${{ inputs.pr }}
-`,
+${IMAGE_BRANCH ? `          image-branch: ${IMAGE_BRANCH}\n` : ''}`,
   );
   write(
     '.github/workflows/sandbox-open-pr.yml',
@@ -417,7 +419,7 @@ jobs:
   console.log(`\n6. ${USER} approves #${core} again; the config drops the second required approval`);
   await api(`/repos/${FULL}/pulls/${core}/reviews`, { method: 'POST', body: { event: 'APPROVE', body: 'Re-checked bucket.go.' } });
   await until(`#${core} approved again`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'ok');
-  expectThat(`#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`, (await getPull(wiring)).body?.includes(`<samp><span>@</span>${TEAM.slice(1)}</samp> (1 of 2)`) ?? false);
+  expectThat(`#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`, /turfwar-sandbox\/security(<\/samp>)? \(1 of 2\)/.test((await getPull(wiring)).body ?? '') ?? false);
   git(['checkout', '-q', 'main']);
   write('.github/turfwar.yml', config(1));
   commit('One security approval is enough');

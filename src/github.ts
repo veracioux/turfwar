@@ -45,6 +45,16 @@ export interface GitHub {
   addLabels(number: number, labels: string[]): Promise<void>;
   removeLabel(number: number, label: string): Promise<void>;
   createComment(number: number, body: string): Promise<void>;
+  /** A branch's head commit and its tree, or null when the branch does not exist. */
+  getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null>;
+  /** The names at the top of a tree. */
+  listTreeNames(tree: string): Promise<Set<string>>;
+  createBlob(content: string): Promise<string>;
+  /** A tree of `base` plus the given files; with no base, just the files. */
+  createTree(base: string | null, files: readonly { path: string; sha: string }[]): Promise<string>;
+  createCommit(message: string, tree: string, parents: readonly string[]): Promise<string>;
+  /** Point a branch at a commit: create it, or move it forward (never forced). */
+  setBranch(branch: string, commit: string, create: boolean): Promise<void>;
 }
 
 export class GitHubError extends Error {
@@ -298,5 +308,47 @@ export class HttpGitHub implements GitHub {
 
   async createComment(number: number, body: string): Promise<void> {
     await this.rest(`/issues/${number}/comments`, { method: 'POST', body: { body } });
+  }
+
+  async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {
+    try {
+      const ref = await this.rest<{ object: { sha: string } }>(`/git/ref/heads/${branch}`);
+      const commit = await this.rest<{ tree: { sha: string } }>(`/git/commits/${ref.object.sha}`);
+      return { commit: ref.object.sha, tree: commit.tree.sha };
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async listTreeNames(tree: string): Promise<Set<string>> {
+    const listing = await this.rest<{ tree: { path: string }[] }>(`/git/trees/${tree}`);
+    return new Set(listing.tree.map((entry) => entry.path));
+  }
+
+  async createBlob(content: string): Promise<string> {
+    const blob = await this.rest<{ sha: string }>('/git/blobs', { method: 'POST', body: { content, encoding: 'utf-8' } });
+    return blob.sha;
+  }
+
+  async createTree(base: string | null, files: readonly { path: string; sha: string }[]): Promise<string> {
+    const tree = await this.rest<{ sha: string }>('/git/trees', {
+      method: 'POST',
+      body: {
+        ...(base ? { base_tree: base } : {}),
+        tree: files.map((file) => ({ path: file.path, mode: '100644', type: 'blob', sha: file.sha })),
+      },
+    });
+    return tree.sha;
+  }
+
+  async createCommit(message: string, tree: string, parents: readonly string[]): Promise<string> {
+    const commit = await this.rest<{ sha: string }>('/git/commits', { method: 'POST', body: { message, tree, parents } });
+    return commit.sha;
+  }
+
+  async setBranch(branch: string, commit: string, create: boolean): Promise<void> {
+    if (create) await this.rest('/git/refs', { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: commit } });
+    else await this.rest(`/git/refs/heads/${branch}`, { method: 'PATCH', body: { sha: commit, force: false } });
   }
 }

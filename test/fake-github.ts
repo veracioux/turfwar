@@ -17,7 +17,8 @@ export type Write =
   | { kind: 'body'; number: number; body: string }
   | { kind: 'addLabels'; number: number; labels: string[] }
   | { kind: 'removeLabel'; number: number; label: string }
-  | { kind: 'comment'; number: number; body: string };
+  | { kind: 'comment'; number: number; body: string }
+  | { kind: 'branch'; branch: string; files: string[] };
 
 export class FakeGitHub implements GitHub {
   readonly pulls = new Map<number, FakePull>();
@@ -30,6 +31,15 @@ export class FakeGitHub implements GitHub {
   readonly writes: Write[] = [];
   /** Make the next write to a pull request fail with this status. */
   refuseWritesWith: number | null = null;
+  /** Make pushes to a branch fail with this status. */
+  refuseBranchWith: number | null = null;
+  /** Branch name to its head commit; commit to tree; tree to file name and content. */
+  readonly branches = new Map<string, string>();
+  readonly commits = new Map<string, { tree: string; parents: readonly string[] }>();
+  readonly trees = new Map<string, Map<string, string>>();
+  private readonly gitBlobs = new Map<string, string>();
+  private objectCount = 0;
+  private nextId = (prefix: string) => `${prefix}${(this.objectCount++).toString().padStart(6, '0')}`;
 
   addPull(pull: Partial<FakePull> & Pick<FakePull, 'number' | 'headRef' | 'baseRef' | 'headSha'>): FakePull {
     const full: FakePull = {
@@ -121,5 +131,50 @@ export class FakeGitHub implements GitHub {
   async createComment(number: number, body: string): Promise<void> {
     this.guardWrite();
     this.writes.push({ kind: 'comment', number, body });
+  }
+
+  async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {
+    const commit = this.branches.get(branch);
+    return commit ? { commit, tree: (this.commits.get(commit) as { tree: string }).tree } : null;
+  }
+
+  async listTreeNames(tree: string): Promise<Set<string>> {
+    return new Set(this.trees.get(tree)?.keys() ?? []);
+  }
+
+  async createBlob(content: string): Promise<string> {
+    const sha = this.nextId('blob');
+    this.gitBlobs.set(sha, content);
+    return sha;
+  }
+
+  async createTree(base: string | null, files: readonly { path: string; sha: string }[]): Promise<string> {
+    const entries = new Map(base ? this.trees.get(base) : []);
+    for (const file of files) entries.set(file.path, this.gitBlobs.get(file.sha) as string);
+    const sha = this.nextId('tree');
+    this.trees.set(sha, entries);
+    return sha;
+  }
+
+  async createCommit(_message: string, tree: string, parents: readonly string[]): Promise<string> {
+    const sha = this.nextId('commit');
+    this.commits.set(sha, { tree, parents });
+    return sha;
+  }
+
+  async setBranch(branch: string, commit: string, create: boolean): Promise<void> {
+    if (this.refuseBranchWith !== null) throw new GitHubError(this.refuseBranchWith, 'refused');
+    if (create === this.branches.has(branch)) throw new GitHubError(422, create ? 'exists' : 'missing');
+    const parents = this.commits.get(commit)?.parents ?? [];
+    const current = this.branches.get(branch);
+    if (current && !parents.includes(current)) throw new GitHubError(422, 'not a fast-forward');
+    this.branches.set(branch, commit);
+    this.writes.push({ kind: 'branch', branch, files: [...(this.trees.get(this.commits.get(commit)?.tree ?? '')?.keys() ?? [])] });
+  }
+
+  /** The files on a branch, name to content. */
+  filesOn(branch: string): Map<string, string> {
+    const commit = this.branches.get(branch);
+    return new Map(commit ? this.trees.get(this.commits.get(commit)?.tree ?? '') : []);
   }
 }

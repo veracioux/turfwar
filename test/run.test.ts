@@ -166,6 +166,63 @@ describe('one pull request', () => {
   });
 });
 
+describe('with an image branch', () => {
+  const IMAGES = { ...OPTIONS, imageBranch: 'turfwar-images' };
+  const RAW = 'https://github.com/acme/shop/raw/turfwar-images/';
+
+  it('draws the rows and changing pills, publishes them, and only then writes the description', async () => {
+    const pull = singlePull();
+    pull.unresolvedByPath = { 'pkg/bucket.go': 1 };
+    await refresh(github, [10], IMAGES);
+    const files = github.filesOn('turfwar-images');
+    const linked = [...(pull.body ?? '').matchAll(/turfwar-images\/([0-9a-f]+\.svg)/g)].map((match) => match[1] as string);
+    expect(linked.length).toBeGreaterThan(0);
+    for (const name of linked) expect(files.has(name)).toBe(true);
+    expect(pull.body).toContain(`<picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
+    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from kim or luis"');
+    expect(pull.body).toContain('alt="1 unresolved"');
+    const order = github.writes.map((write) => write.kind);
+    expect(order.indexOf('branch')).toBeLessThan(order.indexOf('body'));
+    // The branch starts with no history of its own.
+    const head = github.branches.get('turfwar-images') as string;
+    expect(github.commits.get(head)?.parents).toEqual([]);
+  });
+
+  it('adds nothing and writes nothing on a second run with nothing new', async () => {
+    singlePull();
+    await refresh(github, [10], IMAGES);
+    const writes = github.writes.length;
+    await refresh(github, [10], { ...IMAGES, now: () => new Date('2026-12-06T15:00:00Z') });
+    expect(github.writes.length).toBe(writes);
+  });
+
+  it('keeps earlier images when it adds new ones', async () => {
+    const pull = singlePull();
+    await refresh(github, [10], IMAGES);
+    const before = new Set(github.filesOn('turfwar-images').keys());
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], IMAGES);
+    const after = new Set(github.filesOn('turfwar-images').keys());
+    for (const name of before) expect(after.has(name)).toBe(true);
+    expect(after.size).toBeGreaterThan(before.size);
+  });
+
+  it('falls back to Markdown, with a warning, when the branch cannot be written', async () => {
+    const pull = singlePull();
+    github.refuseBranchWith = 403;
+    await refresh(github, [10], IMAGES);
+    expect(pull.body).toContain('Code-owner review map');
+    expect(pull.body).not.toContain(RAW);
+    expect(warnings.some((warning) => warning.includes('could not publish images to turfwar-images'))).toBe(true);
+  });
+
+  it('publishes nothing in a dry run', async () => {
+    singlePull();
+    await refresh(github, [10], { ...IMAGES, dryRun: true });
+    expect(github.branches.size).toBe(0);
+  });
+});
+
 describe('a stack', () => {
   function stackOfThree() {
     repoWith('core', 'wiring');

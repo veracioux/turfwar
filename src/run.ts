@@ -5,6 +5,7 @@
 import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCodeowners } from './codeowners.js';
 import { type Config, defaultConfig, parseConfig, requiredApprovals } from './config.js';
 import type { GitHub, OpenPull, PullInfo } from './github.js';
+import { BranchImages, type ImageSink, branchRawUrl, publishImages } from './images.js';
 import {
   type GroupStatus,
   type LineStats,
@@ -34,6 +35,11 @@ export interface RunOptions {
   log: Logger;
   /** Where the action's own images are served from; null for emoji. */
   assetBaseUrl?: string | null;
+  /**
+   * A branch to publish generated images to (owner rows and the pills whose words change, drawn as
+   * the mockup draws them). Null keeps the map Markdown alone.
+   */
+  imageBranch?: string | null;
 }
 
 export interface Outcome {
@@ -261,20 +267,44 @@ async function refreshStack(
     return { number: member, title: pull.title, state: 'merged', statuses: readState(pull.body)?.statuses ?? {} };
   });
 
+  const now = options.now();
+  const renderAll = (images: ImageSink | null) =>
+    new Map(
+      chain.map((member) => {
+        const { model, config } = models.get(member) as { model: PrModel; config: Config };
+        const state: MapState = { v: 1, head: model.headSha, stack: stackNumbers, statuses: statusesOf(model) };
+        const context = {
+          owner: options.owner,
+          repo: options.repo,
+          serverUrl: options.serverUrl,
+          config,
+          stack: stackNumbers.length > 1 ? entries : null,
+          now,
+          images,
+        };
+        return [member, renderMap(model, state, context)];
+      }),
+    );
+
+  // Images first: a description must never link to one that is not on the branch yet.
+  let maps = renderAll(null);
+  if (options.imageBranch && !options.dryRun) {
+    const images = new BranchImages(branchRawUrl(options.serverUrl, options.owner, options.repo, options.imageBranch));
+    const drawnMaps = renderAll(images);
+    try {
+      await publishImages(github, options.imageBranch, images.files);
+      maps = drawnMaps;
+    } catch (error) {
+      options.log.warning(`could not publish images to ${options.imageBranch}, writing the map as Markdown: ${String(error)}`);
+    }
+  }
+
   const outcomes: Outcome[] = [];
   for (const member of chain) {
     const pull = pulls.get(member) as PullInfo;
     const { model, config } = models.get(member) as { model: PrModel; config: Config };
     const statuses = statusesOf(model);
-    const state: MapState = { v: 1, head: model.headSha, stack: stackNumbers, statuses };
-    const mapMarkdown = renderMap(model, state, {
-      owner: options.owner,
-      repo: options.repo,
-      serverUrl: options.serverUrl,
-      config,
-      stack: stackNumbers.length > 1 ? entries : null,
-      now: options.now(),
-    });
+    const mapMarkdown = maps.get(member) as string;
     const body = spliceMap(pull.body, mapMarkdown);
     const outcome: Outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
 

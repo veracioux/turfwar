@@ -7146,6 +7146,45 @@ class HttpGitHub {
   async createComment(number, body) {
     await this.rest(`/issues/${number}/comments`, { method: "POST", body: { body } });
   }
+  async getBranchHead(branch) {
+    try {
+      const ref = await this.rest(`/git/ref/heads/${branch}`);
+      const commit = await this.rest(`/git/commits/${ref.object.sha}`);
+      return { commit: ref.object.sha, tree: commit.tree.sha };
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404)
+        return null;
+      throw error;
+    }
+  }
+  async listTreeNames(tree) {
+    const listing = await this.rest(`/git/trees/${tree}`);
+    return new Set(listing.tree.map((entry) => entry.path));
+  }
+  async createBlob(content) {
+    const blob = await this.rest("/git/blobs", { method: "POST", body: { content, encoding: "utf-8" } });
+    return blob.sha;
+  }
+  async createTree(base, files) {
+    const tree = await this.rest("/git/trees", {
+      method: "POST",
+      body: {
+        ...base ? { base_tree: base } : {},
+        tree: files.map((file) => ({ path: file.path, mode: "100644", type: "blob", sha: file.sha }))
+      }
+    });
+    return tree.sha;
+  }
+  async createCommit(message, tree, parents) {
+    const commit = await this.rest("/git/commits", { method: "POST", body: { message, tree, parents } });
+    return commit.sha;
+  }
+  async setBranch(branch, commit, create) {
+    if (create)
+      await this.rest("/git/refs", { method: "POST", body: { ref: `refs/heads/${branch}`, sha: commit } });
+    else
+      await this.rest(`/git/refs/heads/${branch}`, { method: "PATCH", body: { sha: commit, force: false } });
+  }
 }
 
 // src/codeowners.ts
@@ -7488,6 +7527,52 @@ function requiredApprovals(config, groupKey) {
   return Math.max(1, ...perOwner);
 }
 
+// src/images.ts
+import { createHash } from "node:crypto";
+var escapeAttribute = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+class BranchImages {
+  baseUrl;
+  files = new Map;
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+  }
+  add(svg) {
+    const name = `${createHash("sha256").update(svg).digest("hex").slice(0, 24)}.svg`;
+    this.files.set(name, svg);
+    return `${this.baseUrl}/${name}`;
+  }
+  picture(light, dark, alt, attributes = "") {
+    const extra = attributes ? ` ${attributes}` : "";
+    return `<picture><source media="(prefers-color-scheme: dark)" srcset="${this.add(dark)}"><img src="${this.add(light)}" alt="${escapeAttribute(alt)}"${extra}></picture>`;
+  }
+}
+function branchRawUrl(serverUrl, owner, repo, branch) {
+  return `${serverUrl}/${owner}/${repo}/raw/${branch.split("/").map(encodeURIComponent).join("/")}`;
+}
+async function publishImages(github, branch, files) {
+  for (let attempt = 1;; attempt++) {
+    const head = await github.getBranchHead(branch);
+    const namesOnBranch = head ? await github.listTreeNames(head.tree) : new Set;
+    const newFiles = [...files].filter(([name]) => !namesOnBranch.has(name));
+    if (newFiles.length === 0)
+      return 0;
+    const blobFiles = [];
+    for (const [name, svg] of newFiles)
+      blobFiles.push({ path: name, sha: await github.createBlob(svg) });
+    const tree = await github.createTree(head?.tree ?? null, blobFiles);
+    const commit = await github.createCommit(`turfwar: ${newFiles.length} image${newFiles.length === 1 ? "" : "s"}`, tree, head ? [head.commit] : []);
+    try {
+      await github.setBranch(branch, commit, head === null);
+      return newFiles.length;
+    } catch (error) {
+      const isRace = error instanceof GitHubError && (error.status === 409 || error.status === 422);
+      if (!isRace || attempt >= 3)
+        throw error;
+    }
+  }
+}
+
 // src/model.ts
 var lower = (value) => value.toLowerCase();
 function relativeRef(sha, head, commits) {
@@ -7635,7 +7720,138 @@ function transitions(previous, next) {
 }
 
 // src/render.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
+
+// src/drawing.ts
+var SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif";
+var MONO = "ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace";
+var TEXT = {
+  light: { fg: "#1f2328", muted: "#59636e", add: "#1a7f37", del: "#d1242f" },
+  dark: { fg: "#f0f6fc", muted: "#9198a1", add: "#3fb950", del: "#f85149" }
+};
+var ICON = { dark: { ok: "#00d492", warn: "#ffb900" }, light: { ok: "#059669", warn: "#b45309" } };
+var PILL = {
+  dark: {
+    ok: { bg: "#12261e", border: "#1f6f3a", text: "#56d364" },
+    warn: { bg: "#272115", border: "#9e6a03", text: "#e3b341" },
+    neutral: { bg: "#151b23", border: "#3d444d", text: "#9198a1" }
+  },
+  light: {
+    ok: { bg: "#dafbe1", border: "#aceebb", text: "#116329" },
+    warn: { bg: "#fff8c5", border: "#f2d36b", text: "#6c4400" },
+    neutral: { bg: "#f6f8fa", border: "#d1d9e0", text: "#59636e" }
+  }
+};
+var THUMB = '<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/><path d="M7 10v12"/>';
+function icon(kind, color) {
+  const stroke = `fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
+  switch (kind) {
+    case "approved":
+      return `<g fill="${color}" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${THUMB}</g>`;
+    case "partly-approved":
+      return `<g ${stroke}>${THUMB}</g>`;
+    case "stale": {
+      const id = "clock-cut";
+      return `<mask id="${id}"><rect width="24" height="24" fill="white"/><circle cx="18.5" cy="18.5" r="6.5" fill="black"/></mask><g ${stroke} mask="url(#${id})">${THUMB}</g><g ${stroke}><circle cx="18.5" cy="18.5" r="4.5"/><path d="M18.5 16.4v2.1l1.4 1"/></g>`;
+    }
+    case "needs-review":
+      return `<g ${stroke}><circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/></g>`;
+    case "comment":
+      return `<g ${stroke}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/></g>`;
+  }
+}
+function escapeXml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+var NARROW = new Set([..."iljtf.,:;|!'·"]);
+var SEMI = new Set([...'rI()[]-"']);
+var WIDE = new Set([..."mwMW%"]);
+var WIDEST = new Set(["@"]);
+function textWidth(text, size, { bold = false, mono = false } = {}) {
+  if (mono)
+    return text.length * size * 0.6;
+  let units = 0;
+  for (const char of text) {
+    if (char === " " || char === " ")
+      units += 278;
+    else if (NARROW.has(char))
+      units += 250;
+    else if (SEMI.has(char))
+      units += 333;
+    else if (WIDE.has(char))
+      units += 860;
+    else if (WIDEST.has(char))
+      units += 1015;
+    else if (/[A-Z]/.test(char))
+      units += 667;
+    else
+      units += 556;
+  }
+  return units / 1000 * size * (bold ? 1.06 : 1);
+}
+function pill(text, tone, iconKind, theme, { x = 0, y = 0, iconColor, width } = {}) {
+  const colors = PILL[theme][tone];
+  const words = width ?? Math.ceil(textWidth(text, 12, { bold: true }));
+  const textX = iconKind ? 26 : 9;
+  const total = textX + words + 9;
+  const color = iconColor ?? (tone === "ok" ? ICON[theme].ok : ICON[theme].warn);
+  const svg = [
+    `<g transform="translate(${x} ${y})">`,
+    `<rect x="0.5" y="0.5" width="${total - 1}" height="19" rx="9.5" fill="${colors.bg}" stroke="${colors.border}"/>`,
+    iconKind ? `<g transform="translate(7 3) scale(0.5833)">${icon(iconKind, color)}</g>` : "",
+    `<text x="${textX}" y="14.2" font-family="${SANS}" font-size="12" font-weight="600" fill="${colors.text}" textLength="${words}" lengthAdjust="spacing">${escapeXml(text)}</text>`,
+    "</g>"
+  ].join("");
+  return { svg, width: total };
+}
+var svgDocument = (width, height, label, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(label)}">${body}</svg>
+`;
+function pillSvg(text, tone, iconKind, theme, options = {}) {
+  const shape = pill(text, tone, iconKind, theme, options);
+  return svgDocument(shape.width, 20, text, shape.svg);
+}
+var STATUS_PILL = {
+  ok: { text: "Approved", width: 58, tone: "ok", icon: "approved" },
+  part: { text: "Partly approved", width: 94, tone: "warn", icon: "partly-approved" },
+  stale: { text: "Stale", width: 32, tone: "warn", icon: "stale" },
+  wait: { text: "Needs review", width: 79, tone: "neutral", icon: "needs-review" }
+};
+function statusPill(kind, theme, at = {}) {
+  const { text, width, tone, icon: iconKind } = STATUS_PILL[kind];
+  return pill(text, tone, iconKind, theme, { ...at, width });
+}
+var ROW_WIDTH = 740;
+function rowSvg(row, theme, width = ROW_WIDTH) {
+  const text = TEXT[theme];
+  const status = statusPill(row.kind, theme, { y: 2 });
+  const left = status.width + 8;
+  const ownerRuns = row.owners.flatMap((owner, index) => [
+    ...index > 0 ? [`<tspan font-family="${SANS}" font-weight="400" fill="${text.muted}"> or </tspan>`] : [],
+    `<tspan font-family="${MONO}" font-weight="700" fill="${text.fg}">${escapeXml(owner)}</tspan>`
+  ]);
+  const fileCountText = `  ${row.fileCount} file${row.fileCount === 1 ? "" : "s"} · `;
+  const leftText = [
+    ...ownerRuns,
+    `<tspan font-family="${SANS}" fill="${text.muted}">${fileCountText}</tspan>`,
+    `<tspan font-family="${SANS}" fill="${text.add}">+${row.additions}</tspan>`,
+    `<tspan font-family="${SANS}" fill="${text.muted}"> </tspan>`,
+    `<tspan font-family="${SANS}" fill="${text.del}">−${row.deletions}</tspan>`
+  ].join("");
+  const ownersWidth = row.owners.reduce((sum, owner) => sum + textWidth(owner, 13, { mono: true }), 0) + (row.owners.length - 1) * textWidth(" or ", 13);
+  const leftWidth = left + ownersWidth + textWidth(`  ${row.fileCount} files · +${row.additions} −${row.deletions}`, 13);
+  const sharesLine = leftWidth * 1.1 + textWidth(row.who, 13) * 1.1 + 24 <= width;
+  const height = sharesLine ? 24 : 44;
+  const whoY = sharesLine ? 16.5 : 38;
+  const body = [
+    status.svg,
+    `<text x="${left}" y="16.5" font-size="13" xml:space="preserve" style="white-space:pre">${leftText}</text>`,
+    `<text x="${width}" y="${whoY}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}">${escapeXml(row.who)}</text>`
+  ].join("");
+  const label = `${STATUS_PILL[row.kind].text} · ${row.owners.join(" or ")} · ${row.fileCount} file${row.fileCount === 1 ? "" : "s"} · +${row.additions} −${row.deletions} · ${row.who}`;
+  return svgDocument(width, height, label, body);
+}
+
+// src/render.ts
 var START_MARKER = "<!-- turfwar:start -->";
 var END_MARKER = "<!-- turfwar:end -->";
 var NOTE_MARKER = "<!-- turfwar:note -->";
@@ -7665,7 +7881,7 @@ function pullUrl(context, number) {
   return `${context.serverUrl}/${context.owner}/${context.repo}/pull/${number}`;
 }
 function fileUrl(context, number, path) {
-  const anchor = createHash("sha256").update(path).digest("hex");
+  const anchor = createHash2("sha256").update(path).digest("hex");
   return `${pullUrl(context, number)}/files#diff-${anchor}`;
 }
 function formatTime(date) {
@@ -7704,7 +7920,7 @@ function describeGroup(group) {
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : "needs review";
   }
 }
-function statusPill(config, kind) {
+function statusPill2(config, kind) {
   const pill = config.pills[kind];
   if (!pill)
     return `${glyph(config, kind)} <b>${KIND_LABEL[kind]}</b>`;
@@ -7719,13 +7935,21 @@ function fileLine(file, model, context) {
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
     const diff = isInBranch ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
-    const changed = stats ? "changed" : link(diff, "changed");
-    line += ` · ${glyph(config, "stale")} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
-    if (stats)
-      line += `: ${link(diff, `+${stats.additions} −${stats.deletions}`)}`;
+    const counts = stats ? `+${stats.additions} −${stats.deletions}` : null;
+    if (context.images) {
+      const words = `changed since ${by} approved at ${since}`;
+      line += ` · ${drawnPill(context.images, words, "warn", "stale")} ${link(diff, counts ?? "diff")}`;
+    } else {
+      const changed = counts ? "changed" : link(diff, "changed");
+      line += ` · ${glyph(config, "stale")} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+      if (counts)
+        line += `: ${link(diff, counts)}`;
+    }
   }
-  if (file.unresolvedThreads > 0)
-    line += ` · \uD83D\uDCAC ${file.unresolvedThreads} unresolved`;
+  if (file.unresolvedThreads > 0) {
+    const words = `${file.unresolvedThreads} unresolved`;
+    line += ` · ${context.images ? drawnPill(context.images, words, "warn", "comment") : `\uD83D\uDCAC ${words}`}`;
+  }
   return line;
 }
 function groupsTable(model, context) {
@@ -7735,13 +7959,21 @@ function groupsTable(model, context) {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
-    const status = [statusPill(config, group.kind)];
+    const status = [statusPill2(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
     const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
     const facts = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0)
       facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
-    const headline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
+    const markdownHeadline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
+    const headline = context.images ? drawnRow(context.images, {
+      kind: group.kind,
+      owners: group.owners,
+      fileCount: count,
+      additions,
+      deletions,
+      who: [describeGroup(group), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(", ")}`] : []].join(" · ")
+    }) : markdownHeadline;
     const summary = count === 1 ? "1 file" : `${count} files`;
     const files = group.files.map((file) => fileLine(file, model, context)).join("<br>");
     const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
@@ -7750,6 +7982,13 @@ function groupsTable(model, context) {
   rows.push("</table>");
   return rows.join(`
 `);
+}
+function drawnPill(images, words, tone, iconKind) {
+  return images.picture(pillSvg(words, tone, iconKind, "light"), pillSvg(words, tone, iconKind, "dark"), words, 'height="20" align="absmiddle"');
+}
+function drawnRow(images, row) {
+  const alt = `${KIND_LABEL[row.kind]} · ${row.owners.join(" or ")} · ${row.fileCount} file${row.fileCount === 1 ? "" : "s"} · +${row.additions} −${row.deletions} · ${row.who}`;
+  return images.picture(rowSvg(row, "light"), rowSvg(row, "dark"), alt);
 }
 function stackSection(model, entries, context) {
   const { config } = context;
@@ -7760,7 +7999,9 @@ function stackSection(model, entries, context) {
   const landing = nextToLand(entries);
   if (landing) {
     const { entry, blockers, above } = landing;
-    const state = blockers.length === 0 ? `${glyph(config, "ok")} ready to merge` : `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} needs review from ${blockers.map(({ key, status }) => {
+    const level = levelOf(entry.statuses);
+    const plainBlockers = blockers.map(({ key, status }) => key.split(" ").join(" or ") + (status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "")).join(", ");
+    const state = context.images ? blockers.length === 0 ? drawnPill(context.images, "ready to merge", "ok", "approved") : drawnPill(context.images, `needs review from ${plainBlockers}`, "neutral", level === "part" ? "partly-approved" : "needs-review") : blockers.length === 0 ? `${glyph(config, "ok")} ready to merge` : `${glyph(config, LEVEL_KIND[level])} needs review from ${blockers.map(({ key, status }) => {
       const owners = ownerKeyHtml(key);
       const note = status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "";
       return owners + note;
@@ -8077,20 +8318,38 @@ async function refreshStack(github, number, open, caches, options) {
     const pull = mergedPulls.find((candidate) => candidate.number === member);
     return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {} };
   });
-  const outcomes = [];
-  for (const member of chain) {
-    const pull = pulls.get(member);
+  const now = options.now();
+  const renderAll = (images) => new Map(chain.map((member) => {
     const { model, config } = models.get(member);
-    const statuses = statusesOf(model);
-    const state = { v: 1, head: model.headSha, stack: stackNumbers, statuses };
-    const mapMarkdown = renderMap(model, state, {
+    const state = { v: 1, head: model.headSha, stack: stackNumbers, statuses: statusesOf(model) };
+    const context = {
       owner: options.owner,
       repo: options.repo,
       serverUrl: options.serverUrl,
       config,
       stack: stackNumbers.length > 1 ? entries : null,
-      now: options.now()
-    });
+      now,
+      images
+    };
+    return [member, renderMap(model, state, context)];
+  }));
+  let maps = renderAll(null);
+  if (options.imageBranch && !options.dryRun) {
+    const images = new BranchImages(branchRawUrl(options.serverUrl, options.owner, options.repo, options.imageBranch));
+    const drawnMaps = renderAll(images);
+    try {
+      await publishImages(github, options.imageBranch, images.files);
+      maps = drawnMaps;
+    } catch (error) {
+      options.log.warning(`could not publish images to ${options.imageBranch}, writing the map as Markdown: ${String(error)}`);
+    }
+  }
+  const outcomes = [];
+  for (const member of chain) {
+    const pull = pulls.get(member);
+    const { model, config } = models.get(member);
+    const statuses = statusesOf(model);
+    const mapMarkdown = maps.get(member);
     const body = spliceMap(pull.body, mapMarkdown);
     const outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
     const previous = readState(pull.body);
@@ -8183,7 +8442,8 @@ async function main() {
     dryRun: input("dry-run") === "true",
     now: () => new Date,
     log,
-    assetBaseUrl: assetBaseUrl(process.env)
+    assetBaseUrl: assetBaseUrl(process.env),
+    imageBranch: input("image-branch") || null
   });
   const summary = outcomes.map((outcome) => {
     const writes = [

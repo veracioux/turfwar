@@ -78,6 +78,7 @@ async function main(): Promise<void> {
     now: () => new Date(),
     log,
     assetBaseUrl: assetBaseUrl(process.env),
+    imageBranch: input('image-branch') || null,
   });
 
   const summary = outcomes.map((outcome) => {

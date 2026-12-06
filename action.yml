@@ -23,6 +23,12 @@ inputs:
   dry-run:
     description: Compute the maps and write them to the job summary only.
     default: 'false'
+  image-branch:
+    description: >-
+      Draw owner rows and the pills whose words change as images, the way the design does (coloured
+      +/-, right-aligned reviewers), and publish them to this branch. Needs `contents: write`. Empty:
+      the map is Markdown alone. If the branch cannot be written, the run falls back to Markdown.
+    default: ''
 runs:
   using: node24
   main: dist/index.mjs

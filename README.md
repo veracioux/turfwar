@@ -55,6 +55,7 @@ jobs:
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
 | `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
+| `image-branch` | | Draw owner rows and the pills whose words change as images, the way the design does (coloured +/−, right-aligned reviewers), and publish them to this branch. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
 
 ### Config
 
@@ -88,6 +89,9 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   hidden state and keep their position.
 - Resolving or reopening a review thread is no workflow event: thread counts catch up on the next
   push or review, or a `workflow_dispatch` run.
+- With `image-branch`, the images are named by content hash and committed to that branch through
+  Git's data API (no checkout), before the description that links them is written. The branch
+  only grows; delete it to start over, at the cost of older descriptions' images.
 - Reviewers are named without `@`, so updating the description notifies nobody. The description is
   rewritten only when the map changed in more than its timestamp.
 

@@ -6,6 +6,8 @@
  */
 import { createHash } from 'node:crypto';
 import type { Config, GlyphName, ThemedImage } from './config.js';
+import { type IconKind, type Tone, pillSvg, rowSvg } from './drawing.js';
+import type { ImageSink } from './images.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -45,6 +47,11 @@ export interface RenderContext {
   /** The stack this pull request sits in, bottom first; null when it is on its own. */
   stack: readonly StackEntry[] | null;
   now: Date;
+  /**
+   * Where generated images go, when the action may publish them: owner rows, and the pills whose
+   * words change, drawn as the mockup draws them. Without one, the map is Markdown alone.
+   */
+  images?: ImageSink | null;
 }
 
 export const KIND_LABEL: Record<Kind, string> = {
@@ -156,12 +163,22 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
     const diff = isInBranch
       ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
       : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
-    // The change itself links to its diff: the line counts, or the word when a force-push left none.
-    const changed = stats ? 'changed' : link(diff, 'changed');
-    line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
-    if (stats) line += `: ${link(diff, `+${stats.additions} −${stats.deletions}`)}`;
+    const counts = stats ? `+${stats.additions} −${stats.deletions}` : null;
+    if (context.images) {
+      // A picture cannot hold a link: the counts after the pill do, or a word when a force-push left none.
+      const words = `changed since ${by} approved at ${since}`;
+      line += ` · ${drawnPill(context.images, words, 'warn', 'stale')} ${link(diff, counts ?? 'diff')}`;
+    } else {
+      // The change itself links to its diff: the line counts, or the word when a force-push left none.
+      const changed = counts ? 'changed' : link(diff, 'changed');
+      line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+      if (counts) line += `: ${link(diff, counts)}`;
+    }
   }
-  if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
+  if (file.unresolvedThreads > 0) {
+    const words = `${file.unresolvedThreads} unresolved`;
+    line += ` · ${context.images ? drawnPill(context.images, words, 'warn', 'comment') : `💬 ${words}`}`;
+  }
   return line;
 }
 
@@ -182,7 +199,17 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
     const facts = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
-    const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
+    const markdownHeadline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
+    const headline = context.images
+      ? drawnRow(context.images, {
+          kind: group.kind,
+          owners: group.owners,
+          fileCount: count,
+          additions,
+          deletions,
+          who: [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · '),
+        })
+      : markdownHeadline;
 
     const summary = count === 1 ? '1 file' : `${count} files`;
     const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
@@ -198,6 +225,22 @@ function groupsTable(model: PrModel, context: RenderContext): string {
   return rows.join('\n');
 }
 
+/** A pill whose words change, drawn for both themes and published with the map. */
+function drawnPill(images: ImageSink, words: string, tone: Tone, iconKind: IconKind): string {
+  return images.picture(
+    pillSvg(words, tone, iconKind, 'light'),
+    pillSvg(words, tone, iconKind, 'dark'),
+    words,
+    'height="20" align="absmiddle"',
+  );
+}
+
+/** An owner group's headline as the mockup draws it, for both themes. */
+function drawnRow(images: ImageSink, row: Parameters<typeof rowSvg>[0]): string {
+  const alt = `${KIND_LABEL[row.kind]} · ${row.owners.join(' or ')} · ${row.fileCount} file${row.fileCount === 1 ? '' : 's'} · +${row.additions} −${row.deletions} · ${row.who}`;
+  return images.picture(rowSvg(row, 'light'), rowSvg(row, 'dark'), alt);
+}
+
 function stackSection(model: PrModel, entries: readonly StackEntry[], context: RenderContext): string {
   const { config } = context;
   const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
@@ -208,10 +251,17 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   const landing = nextToLand(entries);
   if (landing) {
     const { entry, blockers, above } = landing;
-    const state =
-      blockers.length === 0
+    const level = levelOf(entry.statuses);
+    const plainBlockers = blockers
+      .map(({ key, status }) => key.split(' ').join(' or ') + (status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : ''))
+      .join(', ');
+    const state = context.images
+      ? blockers.length === 0
+        ? drawnPill(context.images, 'ready to merge', 'ok', 'approved')
+        : drawnPill(context.images, `needs review from ${plainBlockers}`, 'neutral', level === 'part' ? 'partly-approved' : 'needs-review')
+      : blockers.length === 0
         ? `${glyph(config, 'ok')} ready to merge`
-        : `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} needs review from ${blockers
+        : `${glyph(config, LEVEL_KIND[level])} needs review from ${blockers
             .map(({ key, status }) => {
               const owners = ownerKeyHtml(key);
               const note = status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : '';
