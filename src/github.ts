@@ -45,6 +45,8 @@ export interface GitHub {
   addLabels(number: number, labels: string[]): Promise<void>;
   removeLabel(number: number, label: string): Promise<void>;
   createComment(number: number, body: string): Promise<void>;
+  /** The bodies of a pull request's most recent comments, up to a hundred. */
+  listRecentComments(number: number): Promise<string[]>;
   /** A branch's head commit and its tree, or null when the branch does not exist. */
   getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null>;
   /** The names at the top of a tree. */
@@ -308,6 +310,11 @@ export class HttpGitHub implements GitHub {
 
   async createComment(number: number, body: string): Promise<void> {
     await this.rest(`/issues/${number}/comments`, { method: 'POST', body: { body } });
+  }
+
+  async listRecentComments(number: number): Promise<string[]> {
+    const comments = await this.rest<{ body: string | null }[]>(`/issues/${number}/comments?per_page=100&sort=created&direction=desc`);
+    return comments.map((comment) => comment.body ?? '');
   }
 
   async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {

@@ -1,9 +1,9 @@
 /**
- * The whole map as one drawing, the way the design lays it out: title, the stack (next to land,
- * the owner × pull request grid, the legend), this pull request's owner groups with their files,
- * and the footer. Used when the action may publish images; GitHub's Markdown cannot style any of
- * this. Browsers show an SVG loaded through `<img>` as a flat picture, links inside it included:
- * the links are written beside it.
+ * The map drawn the way the design lays it out, in pieces: the title, the stack (next to land, the
+ * owner × pull request grid, the legend, "This PR"), each owner group's headline, each file line,
+ * the pills, and the footer. Used when the action may publish images; GitHub's Markdown cannot
+ * style any of this. A picture shown through `<img>` ignores clicks, so the map is cut where it is
+ * clicked: a group's headline is the summary of a `<details>`, a file line sits inside a link.
  *
  * Text runs are placed one after another at estimated widths and held to them with `textLength`: a
  * font a little off the estimate stretches or tightens a run instead of overlapping the next.
@@ -126,35 +126,92 @@ function statusIcon(kind: Kind | 'merged', theme: Theme, whole: boolean): string
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-export function mapSvg(input: MapImageInput, theme: Theme): string {
-  const { model, stack } = input;
-  const text = TEXT[theme];
-  const palette = PALETTE[theme];
-  const width = MAP_WIDTH;
-  const parts: string[] = [];
-  let y = 0;
+const svgDocument = (width: number, height: number, label: string, body: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(width)}" height="${Math.ceil(height)}" viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-label="${escapeXml(label)}">${body}</svg>\n`;
 
-  // Title.
-  const title = flow([textPiece('Code-owner review map', { size: 16, fill: text.fg, bold: true }), textPiece(`head ${model.headSha.slice(0, 7)}`, { size: 12, fill: text.muted }, 10)], 0, width, y, 26);
-  parts.push(title.svg);
-  y = title.bottom + 8;
+/** One section of the map as a picture, with the words a reader without it needs. */
+export interface Drawing {
+  svg: Record<Theme, string>;
+  alt: string;
+}
 
+const both = (draw: (theme: Theme) => string, alt: string): Drawing => ({ svg: { light: draw('light'), dark: draw('dark') }, alt });
+
+function summaryOf(model: PrModel): string {
   const groupCount = model.groups.length;
   const countOf = (kind: Kind) => model.groups.filter((group) => group.kind === kind).length;
-  const summaryParts = [`${countOf('ok')} of ${plural(groupCount, 'owner group')} approved`];
-  if (countOf('part')) summaryParts.push(`${countOf('part')} partly approved`);
-  if (countOf('stale')) summaryParts.push(`${countOf('stale')} stale`);
-  if (countOf('wait')) summaryParts.push(`${countOf('wait')} need${countOf('wait') === 1 ? 's' : ''} review`);
-  const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
+  const parts = [`${countOf('ok')} of ${plural(groupCount, 'owner group')} approved`];
+  if (countOf('part')) parts.push(`${countOf('part')} partly approved`);
+  if (countOf('stale')) parts.push(`${countOf('stale')} stale`);
+  if (countOf('wait')) parts.push(`${countOf('wait')} need${countOf('wait') === 1 ? 's' : ''} review`);
+  return parts.join(' · ');
+}
 
-  // The stack.
-  const entries = stack && stack.length > 1 ? stack : null;
-  if (entries) {
-    parts.push(flow([textPiece('Stack', { size: 14, fill: text.fg, bold: true })], 0, width, y, 22).svg);
-    y += 26;
+const isEveryGroupApproved = (model: PrModel) => model.groups.length > 0 && model.groups.every((group) => group.kind === 'ok');
 
-    const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
-    const landing = nextToLand(entries);
+/** The design's green banner, drawn at y; returns the drawing and the height it takes. */
+function banner(theme: Theme, y: number, width: number): { svg: string; height: number } {
+  const colors = PILL[theme].ok;
+  return {
+    svg:
+      `<rect x="0.5" y="${y + 0.5}" width="${width - 1}" height="35" rx="6" fill="${colors.bg}" stroke="${colors.border}"/>` +
+      flow([iconPiece(icon('approved', ICON[theme].ok), 16), textPiece('Every owner group has approved the current head.', { size: 13, fill: colors.text, bold: true })], 12, width - 12, y + 6, 24).svg,
+    height: 46,
+  };
+}
+
+/**
+ * The top of the map: its title and head; on its own, the summary (and the banner when every group
+ * approved) follow. In a stack those belong under "This PR", drawn by {@link stackDrawing}.
+ */
+export function headDrawing(input: MapImageInput): Drawing {
+  const { model } = input;
+  const inStack = Boolean(input.stack && input.stack.length > 1);
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const parts: string[] = [];
+    const title = flow([textPiece('Code-owner review map', { size: 16, fill: text.fg, bold: true }), textPiece(`head ${model.headSha.slice(0, 7)}`, { size: 12, fill: text.muted }, 10)], 0, MAP_WIDTH, 0, 26);
+    parts.push(title.svg);
+    let y = title.bottom + 6;
+    if (!inStack) {
+      const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
+      const line =
+        model.groups.length === 0
+          ? flow([textPiece('No file in this pull request has a code owner.', { size: 14, fill: text.fg })], 0, MAP_WIDTH, y, 24)
+          : flow([iconPiece(statusIcon(LEVEL_KIND[level], theme, true), 16), textPiece(summaryOf(model), { size: 14, fill: text.fg })], 0, MAP_WIDTH, y, 24);
+      parts.push(line.svg);
+      y = line.bottom + 6;
+      if (isEveryGroupApproved(model)) {
+        const drawn = banner(theme, y, MAP_WIDTH);
+        parts.push(drawn.svg);
+        y += drawn.height;
+      }
+    }
+    return svgDocument(MAP_WIDTH, y + 2, 'Code-owner review map', parts.join(''));
+  };
+  return both(draw, inStack ? `Code-owner review map · head ${model.headSha.slice(0, 7)}` : `Code-owner review map · ${summaryOf(model)}`);
+}
+
+/**
+ * "Stack" and the next pull request to land, with what holds it: its own picture, which the map
+ * wraps in a link to that pull request.
+ */
+export function landingDrawing(input: MapImageInput): { drawing: Drawing; number: number | null } | null {
+  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
+  if (!entries) return null;
+  const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+  const landing = nextToLand(entries);
+  const blockerWords = landing
+    ? landing.blockers
+        .map(({ key, status }) => key.split(' ').join(' or ') + (status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : ''))
+        .join(', ')
+    : '';
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const width = MAP_WIDTH;
+    const parts: string[] = [flow([textPiece('Stack', { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
+    const y = 26;
     const pieces: Piece[] = [];
     for (const entry of entries.filter((candidate) => candidate.state === 'merged')) {
       const words = `${label(entry)} merged`;
@@ -171,15 +228,11 @@ export function mapSvg(input: MapImageInput, theme: Theme): string {
     if (landing) {
       const { entry, blockers, above } = landing;
       pieces.push(textPiece('Next to land:', { size: 14, fill: text.fg, bold: true }, 8));
-      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }));
-      if (blockers.length === 0) {
-        pieces.push(pillPiece((x, top) => pill('ready to merge', 'ok', 'approved', theme, { x, y: top })));
-      } else {
-        const words = `needs review from ${blockers
-          .map(({ key, status }) => key.split(' ').join(' or ') + (status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : ''))
-          .join(', ')}`;
+      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }, 8));
+      if (blockers.length === 0) pieces.push(pillPiece((x, top) => pill('ready to merge', 'ok', 'approved', theme, { x, y: top })));
+      else {
         const iconKind: IconKind = levelOf(entry.statuses) === 'part' ? 'partly-approved' : 'needs-review';
-        pieces.push(pillPiece((x, top) => pill(words, 'neutral', iconKind, theme, { x, y: top })));
+        pieces.push(pillPiece((x, top) => pill(`needs review from ${blockerWords}`, 'neutral', iconKind, theme, { x, y: top })));
       }
       if (above > 0) pieces.push(textPiece(`${plural(above, 'PR')} stacked on it`, { size: 13, fill: text.muted }, 8));
     } else {
@@ -187,9 +240,28 @@ export function mapSvg(input: MapImageInput, theme: Theme): string {
     }
     const landingLine = flow(pieces, 0, width, y, 26);
     parts.push(landingLine.svg);
-    y = landingLine.bottom + 10;
+    return svgDocument(width, landingLine.bottom + 4, 'Next to land', parts.join(''));
+  };
+  const alt = landing
+    ? `Stack. Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ', ready to merge'}.`
+    : 'Stack. Every pull request in the stack has merged.';
+  return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
+}
 
-    // The grid.
+/** The stack's owner × pull request grid, the legend, then "This PR" and its summary. */
+export function stackDrawing(input: MapImageInput): Drawing | null {
+  const { model } = input;
+  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
+  if (!entries) return null;
+  const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const width = MAP_WIDTH;
+    const parts: string[] = [];
+    let y = 0;
+
     const ownerKeys = stackRows(entries);
     const ownerWidth = Math.max(170, ...ownerKeys.map((key) => Math.ceil(textWidth(key.split(' ').join(' or '), 13, { mono: true })) + 28));
     const columnWidth = (width - ownerWidth) / entries.length;
@@ -233,7 +305,6 @@ export function mapSvg(input: MapImageInput, theme: Theme): string {
     parts.push(grid.join(''));
     y += gridHeight + 10;
 
-    // The legend.
     const legend: Piece[] = [];
     const legendEntry = (drawing: string, words: string) => legend.push(iconPiece(drawing, 14, 12), textPiece(words, { size: 12, fill: text.muted }, 4));
     legendEntry(statusIcon('ok', theme, true), 'every group approved');
@@ -249,124 +320,110 @@ export function mapSvg(input: MapImageInput, theme: Theme): string {
 
     const position = entries.findIndex((entry) => entry.number === model.number);
     const heading = flow(
-      [textPiece(`This PR · ${ordinal(position + 1)} (#${model.number})`, { size: 14, fill: text.fg, bold: true }), textPiece(summaryParts.join(' · '), { size: 13, fill: text.muted }, 10)],
+      [textPiece(`This PR · ${ordinal(position + 1)} (#${model.number})`, { size: 14, fill: text.fg, bold: true }), textPiece(summaryOf(model), { size: 13, fill: text.muted }, 10)],
       0,
       width,
       y,
       24,
     );
     parts.push(heading.svg);
-    y = heading.bottom + 8;
-  } else if (groupCount > 0) {
-    const summary = flow([iconPiece(statusIcon(LEVEL_KIND[level], theme, true), 16), textPiece(summaryParts.join(' · '), { size: 14, fill: text.fg })], 0, width, y, 24);
-    parts.push(summary.svg);
-    y = summary.bottom + 8;
-  }
+    y = heading.bottom + 4;
+    if (isEveryGroupApproved(model)) {
+      const drawn = banner(theme, y + 4, width);
+      parts.push(drawn.svg);
+      y += drawn.height + 4;
+    }
+    return svgDocument(width, y + 2, 'Stack', parts.join(''));
+  };
+  const position = entries.findIndex((entry) => entry.number === model.number);
+  return both(draw, `Owners by pull request in the stack. This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
+}
 
-  if (groupCount === 0) {
-    parts.push(flow([textPiece('No file in this pull request has a code owner.', { size: 14, fill: text.fg })], 0, width, y, 24).svg);
-    y += 32;
-  }
+/** The width an owner group's headline is drawn at: it sits in a table cell, after a disclosure marker. */
+export const ROW_WIDTH = 700;
 
-  // Every group approved: the design's green banner.
-  if (groupCount > 0 && countOf('ok') === groupCount) {
-    const colors = PILL[theme].ok;
-    parts.push(
-      `<rect x="0.5" y="${y + 0.5}" width="${width - 1}" height="35" rx="6" fill="${colors.bg}" stroke="${colors.border}"/>`,
-      flow([iconPiece(icon('approved', ICON[theme].ok), 16), textPiece('Every owner group has approved the current head.', { size: 13, fill: colors.text, bold: true })], 12, width - 12, y + 6, 24).svg,
-    );
-    y += 46;
-  }
-
-  // The owner groups, one bordered row each, files below.
-  if (groupCount > 0) {
-    const box: string[] = [];
-    const boxTop = y;
-    const inner = { left: 12, right: width - 12 };
-    model.groups.forEach((group, index) => {
-      if (index > 0) box.push(`<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="${palette.border}"/>`);
-      y += 10;
-      const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
-      const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
-      const left: Piece[] = [pillPiece((x, top) => statusPill(group.kind, theme, { x, y: top }), 0)];
-      group.owners.forEach((owner, ownerIndex) => {
-        if (ownerIndex > 0) left.push(textPiece('or', { size: 13, fill: text.muted }, 6));
-        left.push(textPiece(owner, { size: 13, fill: text.fg, bold: true, mono: true }, 8));
-      });
-      left.push(textPiece(`${plural(group.files.length, 'file')} ·`, { size: 13, fill: text.muted }, 8));
-      left.push(textPiece(`+${additions}`, { size: 13, fill: text.add }, 5));
-      left.push(textPiece(`−${deletions}`, { size: 13, fill: text.del }, 5));
-      const leftWidth = left.reduce((sum, piece, pieceIndex) => sum + piece.width + (pieceIndex === 0 ? 0 : (piece.gap ?? 6)), 0);
-      const who = [input.describe(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · ');
-      const whoWidth = Math.ceil(textWidth(who, 13));
-      const headline = flow(left, inner.left, inner.right, y, 26);
-      box.push(headline.svg);
-      const sharesLine = inner.left + leftWidth + 16 + whoWidth <= inner.right && headline.bottom - y <= 26;
-      const whoMiddle = sharesLine ? y + 13 : headline.bottom + 11;
-      box.push(
-        `<text x="${inner.right}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, inner.right - inner.left)}" lengthAdjust="spacing">${escapeXml(who)}</text>`,
-      );
-      y = sharesLine ? headline.bottom : headline.bottom + 22;
-
-      const isOpen = group.kind !== 'ok';
-      box.push(flow([textPiece(`${isOpen ? '▾' : '▸'} ${plural(group.files.length, 'file')}`, { size: 13, fill: palette.accent })], inner.left, inner.right, y, 22).svg);
-      y += 22;
-      if (isOpen) {
-        for (const file of group.files) {
-          const line: Piece[] = [
-            iconPiece(FILE_ICON(text.muted), 15, 0),
-            textPiece(file.path, { size: 12, fill: palette.accent, mono: true }, 5),
-            textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
-            textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4),
-          ];
-          if (file.changeSinceApproval) {
-            const { by, since, stats } = file.changeSinceApproval;
-            const words = `changed since ${by} approved at ${since}${stats ? `: +${stats.additions} −${stats.deletions}` : ''}`;
-            line.push(pillPiece((x, top) => pill(words, 'warn', 'stale', theme, { x, y: top }), 8));
-          }
-          if (file.unresolvedThreads > 0) {
-            const words = `${file.unresolvedThreads} unresolved`;
-            line.push(pillPiece((x, top) => pill(words, 'warn', 'comment', theme, { x, y: top }), 6));
-          }
-          const fileLine = flow(line, inner.left + 4, inner.right, y, 24);
-          box.push(fileLine.svg);
-          y = fileLine.bottom;
-        }
-      }
-      if (group.teamsWithUnknownMembers.length > 0) {
-        const note = flow([textPiece(`Can't read the members of ${group.teamsWithUnknownMembers.join(', ')}: list them under teams: in the turfwar config.`, { size: 12, fill: text.muted })], inner.left, inner.right, y, 20);
-        box.push(note.svg);
-        y = note.bottom;
-      }
-      y += 8;
+/**
+ * An owner group's headline, the clickable summary of its row: status pill, owners in bold
+ * monospace, the size with +/− in green and red, and who reviews right-aligned and muted. Who
+ * reviews moves under the rest when the two would meet.
+ */
+export function rowDrawing(group: GroupView, who: string): Drawing {
+  const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
+  const size = `${plural(group.files.length, 'file')}`;
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const left: Piece[] = [pillPiece((x, top) => statusPill(group.kind, theme, { x, y: top }), 0)];
+    group.owners.forEach((owner, ownerIndex) => {
+      if (ownerIndex > 0) left.push(textPiece('or', { size: 13, fill: text.muted }, 6));
+      left.push(textPiece(owner, { size: 13, fill: text.fg, bold: true, mono: true }, 8));
     });
-    parts.push(`<rect x="0.5" y="${boxTop + 0.5}" width="${width - 1}" height="${y - boxTop - 1}" rx="6" fill="none" stroke="${palette.border}"/>`, box.join(''));
-    y += 10;
-  }
-
-  if (model.unownedFiles.length > 0) {
-    const shown = model.unownedFiles.slice(0, 6).map((file) => file.path).join(', ');
-    const more = model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : '';
-    const unowned = flow([textPiece(`No code owner: ${shown}${more}`, { size: 12, fill: text.muted })], 0, width, y, 20);
-    parts.push(unowned.svg);
-    y = unowned.bottom + 4;
-  }
-  const footer = flow([textPiece('Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS', { size: 12, fill: text.muted })], 0, width, y, 20);
-  parts.push(footer.svg);
-  y = footer.bottom + 2;
-
-  const height = Math.ceil(y);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Code-owner review map">${parts.join('')}</svg>\n`;
+    left.push(textPiece(`${size} ·`, { size: 13, fill: text.muted }, 8));
+    left.push(textPiece(`+${additions}`, { size: 13, fill: text.add }, 5));
+    left.push(textPiece(`−${deletions}`, { size: 13, fill: text.del }, 5));
+    const leftWidth = left.reduce((sum, piece, index) => sum + piece.width + (index === 0 ? 0 : (piece.gap ?? 6)), 0);
+    const whoWidth = Math.ceil(textWidth(who, 13));
+    const headline = flow(left, 0, ROW_WIDTH, 0, 26);
+    const sharesLine = leftWidth + 16 + whoWidth <= ROW_WIDTH && headline.bottom <= 26;
+    const whoMiddle = sharesLine ? 13 : headline.bottom + 11;
+    const height = sharesLine ? 26 : headline.bottom + 22;
+    const whoText = `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
+    return svgDocument(ROW_WIDTH, height, `${group.owners.join(' or ')}`, headline.svg + whoText);
+  };
+  const label = { ok: 'Approved', part: 'Partly approved', stale: 'Stale', wait: 'Needs review' }[group.kind];
+  return both(draw, `${label} · ${group.owners.join(' or ')} · ${size} · +${additions} −${deletions} · ${who}`);
 }
 
-/** The map's words, for alt text and for readers that cannot show the picture. */
-export function mapAltText(input: MapImageInput): string {
-  const { model, stack } = input;
-  const rows = model.groups.map((group) => `${group.owners.join(' or ')}: ${input.describe(group)}`);
-  const entries = stack && stack.length > 1 ? stack : null;
-  const landing = entries ? nextToLand(entries) : null;
-  const next = landing ? ` Next to land: ${ordinal(landing.position)} (#${landing.entry.number}) ${landing.entry.title}.` : '';
-  return `Code-owner review map.${next} ${rows.join('; ')}.`;
+/** One file of a group: icon, path, +/−. Its own picture, to sit inside a link to the file. */
+export function fileDrawing(file: GroupView['files'][number]): Drawing {
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const line = flow(
+      [
+        iconPiece(FILE_ICON(text.muted), 15, 0),
+        textPiece(file.path, { size: 12, fill: PALETTE[theme].accent, mono: true }, 5),
+        textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
+        textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4),
+      ],
+      1,
+      10_000,
+      0,
+      22,
+    );
+    const width = 1 + 15 + 5 + Math.ceil(textWidth(file.path, 12, { mono: true })) + 8 + Math.ceil(textWidth(`+${file.additions}`, 12)) + 4 + Math.ceil(textWidth(`−${file.deletions}`, 12)) + 2;
+    return svgDocument(width, 22, file.path, line.svg);
+  };
+  return both(draw, `${file.path} +${file.additions} −${file.deletions}`);
 }
 
-export type { Tone };
+/** A pill with words, on its own: the per-file "changed since" and "unresolved" marks. */
+export function pillDrawing(words: string, tone: Tone, iconKind: IconKind): Drawing {
+  return both((theme) => {
+    const shape = pill(words, tone, iconKind, theme);
+    return svgDocument(shape.width, 20, words, shape.svg);
+  }, words);
+}
+
+/** The foot of the map: files no rule owns, and what the map is. */
+export function footDrawing(input: MapImageInput): Drawing {
+  const { model } = input;
+  const words = 'Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS';
+  const unowned = model.unownedFiles.length
+    ? `No code owner: ${model.unownedFiles.slice(0, 6).map((file) => file.path).join(', ')}${model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : ''}`
+    : null;
+  const draw = (theme: Theme) => {
+    const text = TEXT[theme];
+    const parts: string[] = [];
+    let y = 0;
+    if (unowned) {
+      const line = flow([textPiece(unowned, { size: 12, fill: text.muted })], 0, MAP_WIDTH, y, 20);
+      parts.push(line.svg);
+      y = line.bottom;
+    }
+    const foot = flow([textPiece(words, { size: 12, fill: text.muted })], 0, MAP_WIDTH, y, 20);
+    parts.push(foot.svg);
+    return svgDocument(MAP_WIDTH, foot.bottom + 2, words, parts.join(''));
+  };
+  return both(draw, unowned ? `${unowned}. ${words}` : words);
+}
+

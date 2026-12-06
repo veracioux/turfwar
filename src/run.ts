@@ -7,7 +7,6 @@ import { type Config, defaultConfig, parseConfig, requiredApprovals } from './co
 import type { GitHub, OpenPull, PullInfo } from './github.js';
 import { BranchImages, type ImageSink, branchRawUrl, publishImages } from './images.js';
 import {
-  type GroupStatus,
   type LineStats,
   type PrData,
   type PrModel,
@@ -15,9 +14,8 @@ import {
   type StackEntry,
   buildModel,
   statusesOf,
-  transitions,
 } from './model.js';
-import { type MapState, differsMeaningfully, readState, renderMap, renderNote, spliceMap } from './render.js';
+import { type MapState, differsMeaningfully, noteMark, readState, renderMap, renderNote, spliceMap } from './render.js';
 
 export interface Logger {
   info(message: string): void;
@@ -107,9 +105,12 @@ export async function refresh(github: GitHub, targets: readonly number[] | 'all'
   const outcomes: Outcome[] = [];
   const refreshedNumbers = new Set<number>();
   const caches = new Caches(github, options);
+  // A note is the business of the run its pull request started: an approval goes stale only through
+  // a push to that pull request, and runs for one pull request take turns.
+  const notesFor = new Set(numbers);
   for (const number of numbers) {
     if (refreshedNumbers.has(number)) continue;
-    for (const outcome of await refreshStack(github, number, open, caches, options)) {
+    for (const outcome of await refreshStack(github, number, open, caches, options, notesFor)) {
       outcomes.push(outcome);
       refreshedNumbers.add(outcome.number);
     }
@@ -214,6 +215,7 @@ async function refreshStack(
   open: readonly OpenPull[],
   caches: Caches,
   options: RunOptions,
+  notesFor: ReadonlySet<number>,
 ): Promise<Outcome[]> {
   const trigger = await github.getPull(number);
   if (trigger.state !== 'open') {
@@ -308,14 +310,13 @@ async function refreshStack(
     const body = spliceMap(pull.body, mapMarkdown);
     const outcome: Outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
 
-    const previous = readState(pull.body);
-    if (config.notes && previous) {
-      // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
-      // approval that no longer covers the files: that is the only change worth a comment.
-      const changes = transitions(previous.statuses as Record<string, GroupStatus>, statuses).filter(
-        (change) => change.to?.kind === 'stale' && change.from?.kind !== 'stale',
-      );
-      if (changes.length > 0) outcome.noteText = renderNote(model, changes, config);
+    // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
+    // approval that no longer covers the files: the one change worth a comment, once per head.
+    const staleGroups = model.groups.filter((group) => group.kind === 'stale');
+    if (config.notes && notesFor.has(member) && readState(pull.body) && staleGroups.length > 0) {
+      const earlier = (await github.listRecentComments(member)).join('\n');
+      const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
+      if (unnoted.length > 0) outcome.noteText = renderNote(model, unnoted, config);
     }
     const wantedLabels = labelsFor(model, config);
     const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));

@@ -168,22 +168,24 @@ describe('with an image branch', () => {
   const IMAGES = { ...OPTIONS, imageBranch: 'turfwar-images' };
   const RAW = 'https://github.com/acme/shop/raw/turfwar-images/';
 
-  it('draws the whole map, publishes it, and only then writes the description, with the links beside it', async () => {
+  it('draws the map in clickable pieces, publishes them, and only then writes the description', async () => {
     const pull = singlePull();
     pull.unresolvedByPath = { 'pkg/bucket.go': 1 };
     await refresh(github, [10], IMAGES);
     const files = github.filesOn('turfwar-images');
     const linked = [...(pull.body ?? '').matchAll(/turfwar-images\/([0-9a-f]+\.svg)/g)].map((match) => match[1] as string);
-    expect(linked).toHaveLength(2);
+    expect(linked.length).toBeGreaterThan(8);
     for (const name of linked) expect(files.has(name)).toBe(true);
-    expect(pull.body).toContain(`\n<picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
-    expect(pull.body).not.toContain('/files"><picture>');
-    expect(pull.body).toContain('alt="Code-owner review map. @acme/payments: needs review from kim or luis;');
-    const light = files.get(linked[1] as string) as string;
+    // A group's headline is the clickable summary of its files.
+    expect(pull.body).toContain(`<details open><summary><picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
+    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from kim or luis"');
+    // A file line is a picture inside a link to the file.
+    expect(pull.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/10\/files#diff-[0-9a-f]+"><picture>[^]*?alt="services\/checkout\/handler.go \+18 −6"/);
+    expect(pull.body).toContain('alt="1 unresolved"');
+    expect(pull.body).not.toContain('Links</summary>');
+    const drawnWords = [...files.values()].join('');
     for (const word of ['Code-owner review map', '@acme/payments', 'services/checkout/handler.go', '1 unresolved', 'Needs review'])
-      expect(light).toContain(word);
-    expect(pull.body).toContain('<details><summary>Links</summary>');
-    expect(pull.body).toContain('- <samp><span>@</span>acme/payments</samp>: [`services/checkout/handler.go`](https://github.com/acme/shop/pull/10/files#diff-');
+      expect(drawnWords).toContain(word);
     expect(pull.body).toMatch(/last updated 2026-12-06 12:00 UTC by turfwar/);
     const order = github.writes.map((write) => write.kind);
     expect(order.indexOf('branch')).toBeLessThan(order.indexOf('body'));
@@ -313,6 +315,26 @@ describe('a stack', () => {
     expect(core.body).not.toContain('[!NOTE]');
   });
 
+  it('a stale approval gets one note, from its own pull request\'s run, however many runs refresh the stack', async () => {
+    const { core, wiring } = stackOfThree();
+    core.reviews.push({ user: 'ravi', state: 'APPROVED', commitId: sha('c1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [101], OPTIONS);
+    // A push to core, and a restack of wiring: two runs, as GitHub starts for two pushes.
+    core.headSha = sha('c2');
+    core.commits = [sha('c1'), sha('c2')];
+    tree(sha('c2'), { 'pkg/bucket.go': 'b2', 'config/secrets/redis.yaml': 'r1' });
+    wiring.headSha = sha('w2');
+    tree(sha('w2'), { 'services/checkout/handler.go': 'h1' });
+    await refresh(github, [102], OPTIONS);
+    const notesOn = (number: number) => github.writes.filter((write) => write.kind === 'comment' && write.number === number);
+    expect(notesOn(101)).toHaveLength(0);
+    await refresh(github, [101], OPTIONS);
+    await refresh(github, [101], OPTIONS);
+    expect(notesOn(101)).toHaveLength(1);
+    const note = notesOn(101)[0];
+    expect(note?.kind === 'comment' && note.body).toContain(`<!-- turfwar:note ${sha('c2')} @acme/platform -->`);
+  });
+
   it('a merged pull request keeps its place, and the next one is up', async () => {
     const { core, wiring } = stackOfThree();
     for (const [pull, user, commit] of [
@@ -339,7 +361,8 @@ describe('a stack', () => {
     expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
     // Drawn, the map says the same in its alt text.
     await refresh(github, [102], { ...OPTIONS, imageBranch: 'turfwar-images' });
-    expect(wiring.body).toContain('alt="Code-owner review map. Next to land: 2nd (#102) Wire it into checkout.');
+    expect(wiring.body).toContain('<a href="https://github.com/acme/shop/pull/102"><picture>');
+    expect(wiring.body).toContain('alt="Stack. Next to land: 2nd (#102) Wire it into checkout,');
   });
 });
 

@@ -377,7 +377,7 @@ jobs:
     const notes = await comments(core);
     expectThat(`#${core}: no comment for an approval`, notes.length === 0, String(notes.length));
     const wiringPull = await getPull(wiring);
-    if (IMAGE_BRANCH) expectThat(`#${wiring}: the map is a picture, its links beside it`, /<picture>[\s\S]*<summary>Links<\/summary>/.test(wiringPull.body ?? ''), wiringPull.body ?? '');
+    if (IMAGE_BRANCH) expectThat(`#${wiring}: the map is a picture, its links beside it`, /<details[^>]*><summary><picture>/.test(wiringPull.body ?? ''), wiringPull.body ?? '');
     else expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
   }
 
@@ -405,7 +405,7 @@ jobs:
   await until(`#${core} stale for @${USER}`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'stale');
   {
     const corePull = await getPull(core);
-    expectThat(`#${core}: bucket.go marked as changed since the approval`, (IMAGE_BRANCH ? /pkg\/ratelimit\/bucket\.go`\]\([^)]*\) \(\[changes since the approval\]/ : /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/).test(corePull.body ?? ''), corePull.body ?? '');
+    expectThat(`#${core}: bucket.go marked as changed since the approval`, (IMAGE_BRANCH ? /alt="pkg\/ratelimit\/bucket\.go[^"]*"[^]*?alt="changed since .* approved at [0-9a-f]{7} \(before a force-push\)"/ : /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/).test(corePull.body ?? ''), corePull.body ?? '');
     expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
     expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
     const staleNotes = await comments(core);

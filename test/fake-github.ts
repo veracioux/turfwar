@@ -133,6 +133,10 @@ export class FakeGitHub implements GitHub {
     this.writes.push({ kind: 'comment', number, body });
   }
 
+  async listRecentComments(number: number): Promise<string[]> {
+    return this.writes.filter((write) => write.kind === 'comment' && write.number === number).map((write) => (write.kind === 'comment' ? write.body : ''));
+  }
+
   async getBranchHead(branch: string): Promise<{ commit: string; tree: string } | null> {
     const commit = this.branches.get(branch);
     return commit ? { commit, tree: (this.commits.get(commit) as { tree: string }).tree } : null;

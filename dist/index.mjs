@@ -7146,6 +7146,10 @@ class HttpGitHub {
   async createComment(number, body) {
     await this.rest(`/issues/${number}/comments`, { method: "POST", body: { body } });
   }
+  async listRecentComments(number) {
+    const comments = await this.rest(`/issues/${number}/comments?per_page=100&sort=created&direction=desc`);
+    return comments.map((comment) => comment.body ?? "");
+  }
   async getBranchHead(branch) {
     try {
       const ref = await this.rest(`/git/ref/heads/${branch}`);
@@ -7713,11 +7717,6 @@ function stackRows(entries) {
         rows.push(key);
   return rows;
 }
-var sameStatus = (a, b) => (a?.kind ?? null) === (b?.kind ?? null) && (a?.have ?? 0) === (b?.have ?? 0) && (a?.need ?? 0) === (b?.need ?? 0);
-function transitions(previous, next) {
-  const keys = [...new Set([...Object.keys(next), ...Object.keys(previous)])];
-  return keys.filter((key) => !sameStatus(previous[key], next[key])).map((key) => ({ key, from: previous[key] ?? null, to: next[key] ?? null }));
-}
 
 // src/render.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -7878,32 +7877,66 @@ function statusIcon(kind, theme, whole) {
   }
 }
 var plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-function mapSvg(input, theme) {
-  const { model, stack } = input;
-  const text = TEXT[theme];
-  const palette = PALETTE[theme];
-  const width = MAP_WIDTH;
-  const parts = [];
-  let y = 0;
-  const title = flow([textPiece("Code-owner review map", { size: 16, fill: text.fg, bold: true }), textPiece(`head ${model.headSha.slice(0, 7)}`, { size: 12, fill: text.muted }, 10)], 0, width, y, 26);
-  parts.push(title.svg);
-  y = title.bottom + 8;
+var svgDocument = (width, height, label, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(width)}" height="${Math.ceil(height)}" viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-label="${escapeXml(label)}">${body}</svg>
+`;
+var both = (draw, alt) => ({ svg: { light: draw("light"), dark: draw("dark") }, alt });
+function summaryOf(model) {
   const groupCount = model.groups.length;
   const countOf = (kind) => model.groups.filter((group) => group.kind === kind).length;
-  const summaryParts = [`${countOf("ok")} of ${plural(groupCount, "owner group")} approved`];
+  const parts = [`${countOf("ok")} of ${plural(groupCount, "owner group")} approved`];
   if (countOf("part"))
-    summaryParts.push(`${countOf("part")} partly approved`);
+    parts.push(`${countOf("part")} partly approved`);
   if (countOf("stale"))
-    summaryParts.push(`${countOf("stale")} stale`);
+    parts.push(`${countOf("stale")} stale`);
   if (countOf("wait"))
-    summaryParts.push(`${countOf("wait")} need${countOf("wait") === 1 ? "s" : ""} review`);
-  const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
-  const entries = stack && stack.length > 1 ? stack : null;
-  if (entries) {
-    parts.push(flow([textPiece("Stack", { size: 14, fill: text.fg, bold: true })], 0, width, y, 22).svg);
-    y += 26;
-    const label = (entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
-    const landing = nextToLand(entries);
+    parts.push(`${countOf("wait")} need${countOf("wait") === 1 ? "s" : ""} review`);
+  return parts.join(" · ");
+}
+var isEveryGroupApproved = (model) => model.groups.length > 0 && model.groups.every((group) => group.kind === "ok");
+function banner(theme, y, width) {
+  const colors = PILL[theme].ok;
+  return {
+    svg: `<rect x="0.5" y="${y + 0.5}" width="${width - 1}" height="35" rx="6" fill="${colors.bg}" stroke="${colors.border}"/>` + flow([iconPiece(icon("approved", ICON[theme].ok), 16), textPiece("Every owner group has approved the current head.", { size: 13, fill: colors.text, bold: true })], 12, width - 12, y + 6, 24).svg,
+    height: 46
+  };
+}
+function headDrawing(input) {
+  const { model } = input;
+  const inStack = Boolean(input.stack && input.stack.length > 1);
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const parts = [];
+    const title = flow([textPiece("Code-owner review map", { size: 16, fill: text.fg, bold: true }), textPiece(`head ${model.headSha.slice(0, 7)}`, { size: 12, fill: text.muted }, 10)], 0, MAP_WIDTH, 0, 26);
+    parts.push(title.svg);
+    let y = title.bottom + 6;
+    if (!inStack) {
+      const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
+      const line = model.groups.length === 0 ? flow([textPiece("No file in this pull request has a code owner.", { size: 14, fill: text.fg })], 0, MAP_WIDTH, y, 24) : flow([iconPiece(statusIcon(LEVEL_KIND[level], theme, true), 16), textPiece(summaryOf(model), { size: 14, fill: text.fg })], 0, MAP_WIDTH, y, 24);
+      parts.push(line.svg);
+      y = line.bottom + 6;
+      if (isEveryGroupApproved(model)) {
+        const drawn = banner(theme, y, MAP_WIDTH);
+        parts.push(drawn.svg);
+        y += drawn.height;
+      }
+    }
+    return svgDocument(MAP_WIDTH, y + 2, "Code-owner review map", parts.join(""));
+  };
+  return both(draw, inStack ? `Code-owner review map · head ${model.headSha.slice(0, 7)}` : `Code-owner review map · ${summaryOf(model)}`);
+}
+function landingDrawing(input) {
+  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
+  if (!entries)
+    return null;
+  const label = (entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+  const landing = nextToLand(entries);
+  const blockerWords = landing ? landing.blockers.map(({ key, status }) => key.split(" ").join(" or ") + (status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "")).join(", ") : "";
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const width = MAP_WIDTH;
+    const parts = [flow([textPiece("Stack", { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
+    const y = 26;
     const pieces = [];
     for (const entry of entries.filter((candidate) => candidate.state === "merged")) {
       const words = `${label(entry)} merged`;
@@ -7918,13 +7951,12 @@ function mapSvg(input, theme) {
     if (landing) {
       const { entry, blockers, above } = landing;
       pieces.push(textPiece("Next to land:", { size: 14, fill: text.fg, bold: true }, 8));
-      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }));
-      if (blockers.length === 0) {
+      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }, 8));
+      if (blockers.length === 0)
         pieces.push(pillPiece((x, top) => pill("ready to merge", "ok", "approved", theme, { x, y: top })));
-      } else {
-        const words = `needs review from ${blockers.map(({ key, status }) => key.split(" ").join(" or ") + (status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "")).join(", ")}`;
+      else {
         const iconKind = levelOf(entry.statuses) === "part" ? "partly-approved" : "needs-review";
-        pieces.push(pillPiece((x, top) => pill(words, "neutral", iconKind, theme, { x, y: top })));
+        pieces.push(pillPiece((x, top) => pill(`needs review from ${blockerWords}`, "neutral", iconKind, theme, { x, y: top })));
       }
       if (above > 0)
         pieces.push(textPiece(`${plural(above, "PR")} stacked on it`, { size: 13, fill: text.muted }, 8));
@@ -7933,7 +7965,23 @@ function mapSvg(input, theme) {
     }
     const landingLine = flow(pieces, 0, width, y, 26);
     parts.push(landingLine.svg);
-    y = landingLine.bottom + 10;
+    return svgDocument(width, landingLine.bottom + 4, "Next to land", parts.join(""));
+  };
+  const alt = landing ? `Stack. Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ", ready to merge"}.` : "Stack. Every pull request in the stack has merged.";
+  return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
+}
+function stackDrawing(input) {
+  const { model } = input;
+  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
+  if (!entries)
+    return null;
+  const label = (entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const palette = PALETTE[theme];
+    const width = MAP_WIDTH;
+    const parts = [];
+    let y = 0;
     const ownerKeys = stackRows(entries);
     const ownerWidth = Math.max(170, ...ownerKeys.map((key) => Math.ceil(textWidth(key.split(" ").join(" or "), 13, { mono: true })) + 28));
     const columnWidth = (width - ownerWidth) / entries.length;
@@ -7989,107 +8037,85 @@ function mapSvg(input, theme) {
     parts.push(legendLine.svg);
     y = legendLine.bottom + 12;
     const position = entries.findIndex((entry) => entry.number === model.number);
-    const heading = flow([textPiece(`This PR · ${ordinal(position + 1)} (#${model.number})`, { size: 14, fill: text.fg, bold: true }), textPiece(summaryParts.join(" · "), { size: 13, fill: text.muted }, 10)], 0, width, y, 24);
+    const heading = flow([textPiece(`This PR · ${ordinal(position + 1)} (#${model.number})`, { size: 14, fill: text.fg, bold: true }), textPiece(summaryOf(model), { size: 13, fill: text.muted }, 10)], 0, width, y, 24);
     parts.push(heading.svg);
-    y = heading.bottom + 8;
-  } else if (groupCount > 0) {
-    const summary = flow([iconPiece(statusIcon(LEVEL_KIND[level], theme, true), 16), textPiece(summaryParts.join(" · "), { size: 14, fill: text.fg })], 0, width, y, 24);
-    parts.push(summary.svg);
-    y = summary.bottom + 8;
-  }
-  if (groupCount === 0) {
-    parts.push(flow([textPiece("No file in this pull request has a code owner.", { size: 14, fill: text.fg })], 0, width, y, 24).svg);
-    y += 32;
-  }
-  if (groupCount > 0 && countOf("ok") === groupCount) {
-    const colors = PILL[theme].ok;
-    parts.push(`<rect x="0.5" y="${y + 0.5}" width="${width - 1}" height="35" rx="6" fill="${colors.bg}" stroke="${colors.border}"/>`, flow([iconPiece(icon("approved", ICON[theme].ok), 16), textPiece("Every owner group has approved the current head.", { size: 13, fill: colors.text, bold: true })], 12, width - 12, y + 6, 24).svg);
-    y += 46;
-  }
-  if (groupCount > 0) {
-    const box = [];
-    const boxTop = y;
-    const inner = { left: 12, right: width - 12 };
-    model.groups.forEach((group, index) => {
-      if (index > 0)
-        box.push(`<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="${palette.border}"/>`);
-      y += 10;
-      const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
-      const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
-      const left = [pillPiece((x, top) => statusPill(group.kind, theme, { x, y: top }), 0)];
-      group.owners.forEach((owner, ownerIndex) => {
-        if (ownerIndex > 0)
-          left.push(textPiece("or", { size: 13, fill: text.muted }, 6));
-        left.push(textPiece(owner, { size: 13, fill: text.fg, bold: true, mono: true }, 8));
-      });
-      left.push(textPiece(`${plural(group.files.length, "file")} ·`, { size: 13, fill: text.muted }, 8));
-      left.push(textPiece(`+${additions}`, { size: 13, fill: text.add }, 5));
-      left.push(textPiece(`−${deletions}`, { size: 13, fill: text.del }, 5));
-      const leftWidth = left.reduce((sum, piece, pieceIndex) => sum + piece.width + (pieceIndex === 0 ? 0 : piece.gap ?? 6), 0);
-      const who = [input.describe(group), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(", ")}`] : []].join(" · ");
-      const whoWidth = Math.ceil(textWidth(who, 13));
-      const headline = flow(left, inner.left, inner.right, y, 26);
-      box.push(headline.svg);
-      const sharesLine = inner.left + leftWidth + 16 + whoWidth <= inner.right && headline.bottom - y <= 26;
-      const whoMiddle = sharesLine ? y + 13 : headline.bottom + 11;
-      box.push(`<text x="${inner.right}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, inner.right - inner.left)}" lengthAdjust="spacing">${escapeXml(who)}</text>`);
-      y = sharesLine ? headline.bottom : headline.bottom + 22;
-      const isOpen = group.kind !== "ok";
-      box.push(flow([textPiece(`${isOpen ? "▾" : "▸"} ${plural(group.files.length, "file")}`, { size: 13, fill: palette.accent })], inner.left, inner.right, y, 22).svg);
-      y += 22;
-      if (isOpen) {
-        for (const file of group.files) {
-          const line = [
-            iconPiece(FILE_ICON(text.muted), 15, 0),
-            textPiece(file.path, { size: 12, fill: palette.accent, mono: true }, 5),
-            textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
-            textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4)
-          ];
-          if (file.changeSinceApproval) {
-            const { by, since, stats } = file.changeSinceApproval;
-            const words = `changed since ${by} approved at ${since}${stats ? `: +${stats.additions} −${stats.deletions}` : ""}`;
-            line.push(pillPiece((x, top) => pill(words, "warn", "stale", theme, { x, y: top }), 8));
-          }
-          if (file.unresolvedThreads > 0) {
-            const words = `${file.unresolvedThreads} unresolved`;
-            line.push(pillPiece((x, top) => pill(words, "warn", "comment", theme, { x, y: top }), 6));
-          }
-          const fileLine = flow(line, inner.left + 4, inner.right, y, 24);
-          box.push(fileLine.svg);
-          y = fileLine.bottom;
-        }
-      }
-      if (group.teamsWithUnknownMembers.length > 0) {
-        const note = flow([textPiece(`Can't read the members of ${group.teamsWithUnknownMembers.join(", ")}: list them under teams: in the turfwar config.`, { size: 12, fill: text.muted })], inner.left, inner.right, y, 20);
-        box.push(note.svg);
-        y = note.bottom;
-      }
-      y += 8;
-    });
-    parts.push(`<rect x="0.5" y="${boxTop + 0.5}" width="${width - 1}" height="${y - boxTop - 1}" rx="6" fill="none" stroke="${palette.border}"/>`, box.join(""));
-    y += 10;
-  }
-  if (model.unownedFiles.length > 0) {
-    const shown = model.unownedFiles.slice(0, 6).map((file) => file.path).join(", ");
-    const more = model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : "";
-    const unowned = flow([textPiece(`No code owner: ${shown}${more}`, { size: 12, fill: text.muted })], 0, width, y, 20);
-    parts.push(unowned.svg);
-    y = unowned.bottom + 4;
-  }
-  const footer = flow([textPiece("Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS", { size: 12, fill: text.muted })], 0, width, y, 20);
-  parts.push(footer.svg);
-  y = footer.bottom + 2;
-  const height = Math.ceil(y);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Code-owner review map">${parts.join("")}</svg>
-`;
+    y = heading.bottom + 4;
+    if (isEveryGroupApproved(model)) {
+      const drawn = banner(theme, y + 4, width);
+      parts.push(drawn.svg);
+      y += drawn.height + 4;
+    }
+    return svgDocument(width, y + 2, "Stack", parts.join(""));
+  };
+  const position = entries.findIndex((entry) => entry.number === model.number);
+  return both(draw, `Owners by pull request in the stack. This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
 }
-function mapAltText(input) {
-  const { model, stack } = input;
-  const rows = model.groups.map((group) => `${group.owners.join(" or ")}: ${input.describe(group)}`);
-  const entries = stack && stack.length > 1 ? stack : null;
-  const landing = entries ? nextToLand(entries) : null;
-  const next = landing ? ` Next to land: ${ordinal(landing.position)} (#${landing.entry.number}) ${landing.entry.title}.` : "";
-  return `Code-owner review map.${next} ${rows.join("; ")}.`;
+var ROW_WIDTH = 700;
+function rowDrawing(group, who) {
+  const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
+  const size = `${plural(group.files.length, "file")}`;
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const left = [pillPiece((x, top) => statusPill(group.kind, theme, { x, y: top }), 0)];
+    group.owners.forEach((owner, ownerIndex) => {
+      if (ownerIndex > 0)
+        left.push(textPiece("or", { size: 13, fill: text.muted }, 6));
+      left.push(textPiece(owner, { size: 13, fill: text.fg, bold: true, mono: true }, 8));
+    });
+    left.push(textPiece(`${size} ·`, { size: 13, fill: text.muted }, 8));
+    left.push(textPiece(`+${additions}`, { size: 13, fill: text.add }, 5));
+    left.push(textPiece(`−${deletions}`, { size: 13, fill: text.del }, 5));
+    const leftWidth = left.reduce((sum, piece, index) => sum + piece.width + (index === 0 ? 0 : piece.gap ?? 6), 0);
+    const whoWidth = Math.ceil(textWidth(who, 13));
+    const headline = flow(left, 0, ROW_WIDTH, 0, 26);
+    const sharesLine = leftWidth + 16 + whoWidth <= ROW_WIDTH && headline.bottom <= 26;
+    const whoMiddle = sharesLine ? 13 : headline.bottom + 11;
+    const height = sharesLine ? 26 : headline.bottom + 22;
+    const whoText = `<text x="${ROW_WIDTH}" y="${whoMiddle + 4.7}" text-anchor="end" font-family="${SANS}" font-size="13" fill="${text.muted}" textLength="${Math.min(whoWidth, ROW_WIDTH)}" lengthAdjust="spacing">${escapeXml(who)}</text>`;
+    return svgDocument(ROW_WIDTH, height, `${group.owners.join(" or ")}`, headline.svg + whoText);
+  };
+  const label = { ok: "Approved", part: "Partly approved", stale: "Stale", wait: "Needs review" }[group.kind];
+  return both(draw, `${label} · ${group.owners.join(" or ")} · ${size} · +${additions} −${deletions} · ${who}`);
+}
+function fileDrawing(file) {
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const line = flow([
+      iconPiece(FILE_ICON(text.muted), 15, 0),
+      textPiece(file.path, { size: 12, fill: PALETTE[theme].accent, mono: true }, 5),
+      textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
+      textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4)
+    ], 1, 1e4, 0, 22);
+    const width = 1 + 15 + 5 + Math.ceil(textWidth(file.path, 12, { mono: true })) + 8 + Math.ceil(textWidth(`+${file.additions}`, 12)) + 4 + Math.ceil(textWidth(`−${file.deletions}`, 12)) + 2;
+    return svgDocument(width, 22, file.path, line.svg);
+  };
+  return both(draw, `${file.path} +${file.additions} −${file.deletions}`);
+}
+function pillDrawing(words, tone, iconKind) {
+  return both((theme) => {
+    const shape = pill(words, tone, iconKind, theme);
+    return svgDocument(shape.width, 20, words, shape.svg);
+  }, words);
+}
+function footDrawing(input) {
+  const { model } = input;
+  const words = "Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS";
+  const unowned = model.unownedFiles.length ? `No code owner: ${model.unownedFiles.slice(0, 6).map((file) => file.path).join(", ")}${model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : ""}` : null;
+  const draw = (theme) => {
+    const text = TEXT[theme];
+    const parts = [];
+    let y = 0;
+    if (unowned) {
+      const line = flow([textPiece(unowned, { size: 12, fill: text.muted })], 0, MAP_WIDTH, y, 20);
+      parts.push(line.svg);
+      y = line.bottom;
+    }
+    const foot = flow([textPiece(words, { size: 12, fill: text.muted })], 0, MAP_WIDTH, y, 20);
+    parts.push(foot.svg);
+    return svgDocument(MAP_WIDTH, foot.bottom + 2, words, parts.join(""));
+  };
+  return both(draw, unowned ? `${unowned}. ${words}` : words);
 }
 
 // src/render.ts
@@ -8254,39 +8280,41 @@ function encodeState(state) {
 }
 function renderMapImage(model, state, context, images) {
   const input = { model, stack: context.stack, describe: describeGroup };
-  const picture = images.picture(mapSvg(input, "light"), mapSvg(input, "dark"), mapAltText(input), `width="${MAP_WIDTH}"`);
-  const links = [];
-  const entries = context.stack && context.stack.length > 1 ? context.stack : null;
-  if (entries) {
-    const stackLinks = entries.map((entry, index) => `[${ordinal(index + 1)} (#${entry.number})](${pullUrl(context, entry.number)} "${entry.title.replace(/"/g, "'")}")`);
-    links.push(`- Stack: ${stackLinks.join(" · ")}`);
+  const picture = (drawing, attributes = "") => images.picture(drawing.svg.light, drawing.svg.dark, drawing.alt, attributes);
+  const wide = `width="${MAP_WIDTH}"`;
+  const inline = 'height="20" align="absmiddle"';
+  const diffUrl = (change) => change.isInBranch ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
+  const lines = [START_MARKER, picture(headDrawing(input), wide)];
+  const landing = landingDrawing(input);
+  if (landing) {
+    const drawn = picture(landing.drawing, wide);
+    lines.push("", landing.number ? `<a href="${pullUrl(context, landing.number)}">${drawn}</a>` : drawn);
   }
-  for (const group of model.groups) {
-    const files = group.files.map((file) => {
-      let fileLink = `[\`${file.path}\`](${fileUrl(context, model.number, file.path)})`;
-      const change = file.changeSinceApproval;
-      if (change) {
-        const diff = change.isInBranch ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
-        fileLink += ` ([${change.stats ? `+${change.stats.additions} −${change.stats.deletions}` : "changes"} since the approval](${diff}))`;
-      }
-      return fileLink;
-    });
-    links.push(`- ${ownerKeyHtml(group.key)}: ${files.join(", ")}`);
+  const stack = stackDrawing(input);
+  if (stack)
+    lines.push("", picture(stack, wide));
+  if (model.groups.length > 0) {
+    lines.push("", "<table>");
+    for (const group of model.groups) {
+      const who = [describeGroup(group), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(", ")}`] : []].join(" · ");
+      const files = group.files.map((file) => {
+        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file), 'height="22" align="absmiddle"')}</a>`;
+        const change = file.changeSinceApproval;
+        if (change) {
+          const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ""}`;
+          line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, "warn", "stale"), inline)}</a>`;
+        }
+        if (file.unresolvedThreads > 0)
+          line += ` ${picture(pillDrawing(`${file.unresolvedThreads} unresolved`, "warn", "comment"), inline)}`;
+        return line;
+      });
+      const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
+      lines.push(`<tbody><tr><td><details${group.kind === "ok" ? "" : " open"}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${files.join("<br>")}${unknownTeams}</details></td></tr></tbody>`);
+    }
+    lines.push("</table>");
   }
-  return [
-    START_MARKER,
-    picture,
-    "",
-    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
-    "",
-    "<details><summary>Links</summary>",
-    "",
-    ...links,
-    "",
-    "</details>",
-    `<!-- turfwar:state ${encodeState(state)} -->`,
-    END_MARKER
-  ].join(`
+  lines.push("", picture(footDrawing(input), wide), "", `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`, `<!-- turfwar:state ${encodeState(state)} -->`, END_MARKER);
+  return lines.join(`
 `);
 }
 function renderMap(model, state, context) {
@@ -8352,23 +8380,16 @@ function readState(body) {
 function differsMeaningfully(a, b) {
   return (a ?? "").replace(UPDATED_PATTERN, "") !== b.replace(UPDATED_PATTERN, "");
 }
-function renderNote(model, changes, config) {
-  const groups = new Map(model.groups.map((group) => [group.key, group]));
-  const lines = [NOTE_MARKER, `**${changes.length === 1 ? "An approval no longer covers" : "Approvals no longer cover"} the latest changes**`, ""];
-  for (const change of changes) {
-    const owners = ownerKeyHtml(change.key);
-    const group = groups.get(change.key);
-    if (!change.to || !group) {
-      lines.push(`- ${owners}: no longer owns a file in this pull request`);
-      continue;
-    }
+var noteMark = (head, groupKey) => `<!-- turfwar:note ${head} ${groupKey.replace(/--/g, "-\\u002d")} -->`;
+function renderNote(model, staleGroups, config) {
+  const marks = staleGroups.map((group) => noteMark(model.headSha, group.key));
+  const lines = [NOTE_MARKER, ...marks, `**${staleGroups.length === 1 ? "An approval no longer covers" : "Approvals no longer cover"} the latest changes**`, ""];
+  for (const group of staleGroups) {
     let text = describeGroup(group);
-    if (group.kind === "stale") {
-      const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
-      if (changed.length > 0)
-        text += `: ${changed.join(", ")}`;
-    }
-    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
+    const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
+    if (changed.length > 0)
+      text += `: ${changed.join(", ")}`;
+    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${escapeHtml(text)}`);
   }
   lines.push("", `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
   return lines.join(`
@@ -8432,10 +8453,11 @@ async function refresh(github, targets, options) {
   const outcomes = [];
   const refreshedNumbers = new Set;
   const caches = new Caches(github, options);
+  const notesFor = new Set(numbers);
   for (const number of numbers) {
     if (refreshedNumbers.has(number))
       continue;
-    for (const outcome of await refreshStack(github, number, open, caches, options)) {
+    for (const outcome of await refreshStack(github, number, open, caches, options, notesFor)) {
       outcomes.push(outcome);
       refreshedNumbers.add(outcome.number);
     }
@@ -8520,7 +8542,7 @@ async function loadPrData(github, pull) {
     changedSince
   };
 }
-async function refreshStack(github, number, open, caches, options) {
+async function refreshStack(github, number, open, caches, options, notesFor) {
   const trigger = await github.getPull(number);
   if (trigger.state !== "open") {
     options.log.info(`#${number} is not open; nothing to do`);
@@ -8607,11 +8629,13 @@ async function refreshStack(github, number, open, caches, options) {
     const mapMarkdown = maps.get(member);
     const body = spliceMap(pull.body, mapMarkdown);
     const outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
-    const previous = readState(pull.body);
-    if (config.notes && previous) {
-      const changes = transitions(previous.statuses, statuses).filter((change) => change.to?.kind === "stale" && change.from?.kind !== "stale");
-      if (changes.length > 0)
-        outcome.noteText = renderNote(model, changes, config);
+    const staleGroups = model.groups.filter((group) => group.kind === "stale");
+    if (config.notes && notesFor.has(member) && readState(pull.body) && staleGroups.length > 0) {
+      const earlier = (await github.listRecentComments(member)).join(`
+`);
+      const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
+      if (unnoted.length > 0)
+        outcome.noteText = renderNote(model, unnoted, config);
     }
     const wantedLabels = labelsFor(model, config);
     const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));

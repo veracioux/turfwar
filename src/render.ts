@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import type { Config, GlyphName, ThemedImage } from './config.js';
 import type { ImageSink } from './images.js';
-import { MAP_WIDTH, mapAltText, mapSvg } from './mapImage.js';
+import { type Drawing, MAP_WIDTH, fileDrawing, footDrawing, headDrawing, landingDrawing, pillDrawing, rowDrawing, stackDrawing } from './mapImage.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -15,7 +15,6 @@ import {
   type Level,
   type PrModel,
   type StackEntry,
-  type Transition,
   levelOf,
   nextToLand,
   ordinal,
@@ -261,48 +260,63 @@ function encodeState(state: MapState): string {
 }
 
 /**
- * The map as one drawing, light and dark; the caption with the time; and, collapsed, the links. A
- * picture shown through `<img>` cannot hold a working link, so it links nowhere itself.
+ * The map drawn as the design draws it, cut where it is clicked: each owner group's headline is the
+ * summary of a `<details>` (click to fold its files), each file line sits in a link to its diff, the
+ * "changed since" pill in a link to the diff since the approval, and the next pull request to land
+ * links to it. A picture shown through `<img>` ignores clicks inside it; the cuts are the clicks.
  */
 function renderMapImage(model: PrModel, state: MapState, context: RenderContext, images: ImageSink): string {
   const input = { model, stack: context.stack, describe: describeGroup };
-  const picture = images.picture(mapSvg(input, 'light'), mapSvg(input, 'dark'), mapAltText(input), `width="${MAP_WIDTH}"`);
-  const links: string[] = [];
-  const entries = context.stack && context.stack.length > 1 ? context.stack : null;
-  if (entries) {
-    const stackLinks = entries.map(
-      (entry, index) => `[${ordinal(index + 1)} (#${entry.number})](${pullUrl(context, entry.number)} "${entry.title.replace(/"/g, "'")}")`,
-    );
-    links.push(`- Stack: ${stackLinks.join(' · ')}`);
+  const picture = (drawing: Drawing, attributes = '') => images.picture(drawing.svg.light, drawing.svg.dark, drawing.alt, attributes);
+  const wide = `width="${MAP_WIDTH}"`;
+  const inline = 'height="20" align="absmiddle"';
+  const diffUrl = (change: { sha: string; isInBranch: boolean }) =>
+    change.isInBranch
+      ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}`
+      : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
+
+  const lines = [START_MARKER, picture(headDrawing(input), wide)];
+  const landing = landingDrawing(input);
+  if (landing) {
+    const drawn = picture(landing.drawing, wide);
+    lines.push('', landing.number ? `<a href="${pullUrl(context, landing.number)}">${drawn}</a>` : drawn);
   }
-  for (const group of model.groups) {
-    const files = group.files.map((file) => {
-      let fileLink = `[\`${file.path}\`](${fileUrl(context, model.number, file.path)})`;
-      const change = file.changeSinceApproval;
-      if (change) {
-        const diff = change.isInBranch
-          ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}`
-          : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
-        fileLink += ` ([${change.stats ? `+${change.stats.additions} −${change.stats.deletions}` : 'changes'} since the approval](${diff}))`;
-      }
-      return fileLink;
-    });
-    links.push(`- ${ownerKeyHtml(group.key)}: ${files.join(', ')}`);
+  const stack = stackDrawing(input);
+  if (stack) lines.push('', picture(stack, wide));
+
+  if (model.groups.length > 0) {
+    lines.push('', '<table>');
+    for (const group of model.groups) {
+      const who = [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · ');
+      const files = group.files.map((file) => {
+        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file), 'height="22" align="absmiddle"')}</a>`;
+        const change = file.changeSinceApproval;
+        if (change) {
+          const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ''}`;
+          line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, 'warn', 'stale'), inline)}</a>`;
+        }
+        if (file.unresolvedThreads > 0) line += ` ${picture(pillDrawing(`${file.unresolvedThreads} unresolved`, 'warn', 'comment'), inline)}`;
+        return line;
+      });
+      const unknownTeams =
+        group.teamsWithUnknownMembers.length > 0
+          ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`
+          : '';
+      lines.push(
+        `<tbody><tr><td><details${group.kind === 'ok' ? '' : ' open'}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${files.join('<br>')}${unknownTeams}</details></td></tr></tbody>`,
+      );
+    }
+    lines.push('</table>');
   }
-  return [
-    START_MARKER,
-    picture,
+  lines.push(
+    '',
+    picture(footDrawing(input), wide),
     '',
     `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
-    '',
-    '<details><summary>Links</summary>',
-    '',
-    ...links,
-    '',
-    '</details>',
     `<!-- turfwar:state ${encodeState(state)} -->`,
     END_MARKER,
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 export function renderMap(model: PrModel, state: MapState, context: RenderContext): string {
@@ -372,22 +386,18 @@ export function differsMeaningfully(a: string | null, b: string): boolean {
   return (a ?? '').replace(UPDATED_PATTERN, '') !== b.replace(UPDATED_PATTERN, '');
 }
 
-export function renderNote(model: PrModel, changes: readonly Transition[], config: Config): string {
-  const groups = new Map(model.groups.map((group) => [group.key, group]));
-  const lines = [NOTE_MARKER, `**${changes.length === 1 ? 'An approval no longer covers' : 'Approvals no longer cover'} the latest changes**`, ''];
-  for (const change of changes) {
-    const owners = ownerKeyHtml(change.key);
-    const group = groups.get(change.key);
-    if (!change.to || !group) {
-      lines.push(`- ${owners}: no longer owns a file in this pull request`);
-      continue;
-    }
+/** The hidden mark a note carries: the head it was written at, and one owner group it is about. */
+export const noteMark = (head: string, groupKey: string) => `<!-- turfwar:note ${head} ${groupKey.replace(/--/g, '-\\u002d')} -->`;
+
+/** A comment for the owner groups whose approvals no longer cover the head; marked so it is posted once. */
+export function renderNote(model: PrModel, staleGroups: readonly GroupView[], config: Config): string {
+  const marks = staleGroups.map((group) => noteMark(model.headSha, group.key));
+  const lines = [NOTE_MARKER, ...marks, `**${staleGroups.length === 1 ? 'An approval no longer covers' : 'Approvals no longer cover'} the latest changes**`, ''];
+  for (const group of staleGroups) {
     let text = describeGroup(group);
-    if (group.kind === 'stale') {
-      const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
-      if (changed.length > 0) text += `: ${changed.join(', ')}`;
-    }
-    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
+    const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
+    if (changed.length > 0) text += `: ${changed.join(', ')}`;
+    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${escapeHtml(text)}`);
   }
   lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
   return lines.join('\n');
