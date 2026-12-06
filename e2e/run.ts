@@ -25,6 +25,8 @@ const TEAM = '@turfwar-sandbox/security';
 const GHOST = '@turfwar-docs-owner-x7';
 /** Draw rows and changing pills as images, published to this branch of the sandbox. */
 const IMAGE_BRANCH = process.env.TURFWAR_E2E_IMAGE_BRANCH ?? '';
+/** `comment`: the map in a comment of its own, the description left alone. */
+const IN_COMMENT = process.env.TURFWAR_E2E_PLACEMENT === 'comment';
 
 if (!TOKEN || !USER) {
   console.error('Set TURFWAR_E2E_TOKEN and TURFWAR_E2E_USER: the sandbox account and its token (e.g. `gh auth token --user <sandbox-user>`).');
@@ -52,14 +54,27 @@ async function api<T = unknown>(path: string, init: { method?: string; body?: un
 
 interface Pull {
   number: number;
+  /** Where the map is: the description, or (comment placement) the map comment. */
   body: string | null;
+  /** The description itself. */
+  description: string | null;
+  /** The map comment's id, in comment placement. */
+  mapCommentId: number | null;
   state: string;
   merged?: boolean;
   head: { ref: string; sha: string };
   base: { ref: string };
 }
 
-const getPull = (number: number) => api<Pull>(`/repos/${FULL}/pulls/${number}`);
+async function getPull(number: number): Promise<Pull> {
+  const pull = await api<Pull>(`/repos/${FULL}/pulls/${number}`);
+  if (!IN_COMMENT) return { ...pull, description: pull.body, mapCommentId: null };
+  const maps = (await api<{ id: number; body: string }[]>(`/repos/${FULL}/issues/${number}/comments?per_page=100`)).filter((comment) =>
+    comment.body.includes('<!-- turfwar:start -->'),
+  );
+  const map = maps[maps.length - 1];
+  return { ...pull, description: pull.body, body: map?.body ?? null, mapCommentId: maps.length === 1 && map ? map.id : null };
+}
 
 async function comments(number: number): Promise<string[]> {
   const issueComments = await api<{ body: string }[]>(`/repos/${FULL}/issues/${number}/comments?per_page=100`);
@@ -169,6 +184,8 @@ function write(path: string, text: string): void {
 // Checks
 
 let failures = 0;
+/** The map comment of the bottom pull request when the stack opened (comment placement). */
+let firstMapComment: number | null = null;
 function expectThat(name: string, condition: boolean, detail = ''): void {
   console.log(`${condition ? '  ✓' : '  ✗'} ${name}${condition || !detail ? '' : `\n      ${detail}`}`);
   if (!condition) failures++;
@@ -229,7 +246,8 @@ async function main(): Promise<void> {
     ['*                  @' + USER, `/config/secrets/   ${TEAM}`, `/docs/             ${GHOST}`, ''].join('\n'),
   );
   // One team, with the user as its only member: the token cannot read the sandbox's teams.
-  write('.github/turfwar.yml', ['teams:', `  "${TEAM}": [${USER}]`, ''].join('\n'));
+  const placement = IN_COMMENT ? ['pr_description:', '  enabled: false', 'comment:', '  enabled: true'] : [];
+  write('.github/turfwar.yml', ['teams:', `  "${TEAM}": [${USER}]`, ...placement, ''].join('\n'));
   write(
     '.github/workflows/turfwar.yml',
     `name: turfwar
@@ -343,7 +361,13 @@ jobs:
     expectThat(`#${core}: ${TEAM} needs review, one approval`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 1);
     if (!IMAGE_BRANCH) expectThat(`#${core}: marked as the current column`, (corePull?.body ?? '').includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") (this PR)`), corePull?.body ?? '');
     expectThat(`#${wiring}: ${GHOST} owns the runbook`, status(readState(wiringPull?.body ?? null), GHOST)?.kind === 'wait');
-    expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);
+    if (IN_COMMENT) {
+      expectThat('the description is left alone', corePull?.description === 'Opened by a turfwar e2e run.', corePull?.description ?? '');
+      expectThat('one map comment per pull request', [corePull, wiringPull, docsPull].every((pull) => pull?.mapCommentId !== null));
+      firstMapComment = corePull?.mapCommentId ?? null;
+    } else {
+      expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);
+    }
   }
 
   console.log(`\n2. ${USER} approves #${core}`);
@@ -422,6 +446,12 @@ jobs:
     expectThat(`#${wiring}: base is main`, wiringPull.base.ref === 'main');
     expectThat(`#${wiring}: #${core} stays in the grid as merged`, (readState(wiringPull.body)?.stack ?? []).includes(core) && showsMerged(wiringPull, core), wiringPull.body ?? '');
     expectThat(`#${docs}: still in the stack`, JSON.stringify(readState((await getPull(docs)).body)?.stack) === JSON.stringify([core, wiring, docs]));
+  }
+
+  if (IN_COMMENT) {
+    const corePull = await getPull(core);
+    expectThat(`#${core}: still one map comment, edited in place all along`, corePull.mapCommentId !== null && corePull.mapCommentId === firstMapComment, String(corePull.mapCommentId));
+    expectThat(`#${core}: the description never got a map`, !(corePull.description ?? '').includes('turfwar:start'));
   }
 
   console.log(`\n${failures === 0 ? 'All checks passed' : `${failures} expectThat(s) failed`}. See https://github.com/${FULL}/pulls`);
