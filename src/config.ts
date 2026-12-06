@@ -22,6 +22,7 @@ export interface Config {
    * `{owner}`, `{repo}`, `{number}` and `{owners}` are filled in, URL-encoded.
    */
   sliceLink: string | null;
+  sliceLinkLabel: string;
 }
 
 export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪' };
@@ -34,6 +35,7 @@ export const DEFAULT_CONFIG: Config = {
   require: {},
   glyphs: DEFAULT_GLYPHS,
   sliceLink: null,
+  sliceLinkLabel: 'Review this slice ↗',
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -104,6 +106,10 @@ export function parseConfig(text: string | null): { config: Config; warnings: st
       case 'slice_link':
         if (typeof value === 'string' && value) config.sliceLink = value;
         else warnings.push('slice_link must be a URL template');
+        break;
+      case 'slice_link_label':
+        if (typeof value === 'string' && value) config.sliceLinkLabel = value;
+        else warnings.push('slice_link_label must be a non-empty string');
         break;
       default:
         warnings.push(`unknown config key ${key}`);

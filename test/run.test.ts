@@ -116,7 +116,7 @@ describe('one pull request', () => {
     expect(state?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
-    expect(pull.body).toContain('changed since ravi approved at HEAD~1 (+6 −2)');
+    expect(pull.body).toContain('changed since ravi approved at HEAD~1: +6 −2 · [diff since approval](https://github.com/acme/shop/pull/10/files/' + sha('a1') + '..' + sha('a2') + ')');
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
     expect(note?.kind === 'comment' && note.body).toContain('Stale · <code>@acme/platform</code>');
@@ -190,9 +190,12 @@ describe('a stack', () => {
       headRef: 'docs',
       baseRef: 'wiring',
       headSha: sha('d1'),
-      files: [{ path: 'docs/runbook.md', additions: 22, deletions: 3 }],
+      files: [
+        { path: 'docs/runbook.md', additions: 22, deletions: 3 },
+        { path: 'services/checkout/handler.go', additions: 3, deletions: 1 },
+      ],
     });
-    tree(sha('d1'), { 'docs/runbook.md': 'r1' });
+    tree(sha('d1'), { 'docs/runbook.md': 'r1', 'services/checkout/handler.go': 'h9' });
     return { core, wiring, docs };
   }
 
@@ -214,6 +217,9 @@ describe('a stack', () => {
     expect(core.body).toContain('**▶ ⚪ [1st (#101)]');
     expect(wiring.body).toContain('**▶ ⚪ [2nd (#102)]');
     expect(docs.body).toContain('**▶ ⚪ [3rd (#103)]');
+    expect(wiring.body).toContain('#### This PR · 2nd (#102)');
+    expect(wiring.body).toMatch(/`services\/checkout\/handler.go`.* · also changed in 3rd \(#103\)/);
+    expect(docs.body).toMatch(/`services\/checkout\/handler.go`.* · also changed in 2nd \(#102\)/);
     expect(core.body).toContain('**Next to land:** [1st (#101)]');
     expect(core.body).toContain('needs review from `@acme/platform`, `@acme/security` · 2 PRs stacked on it');
   });
@@ -236,6 +242,8 @@ describe('a stack', () => {
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(core.body).toContain('changed since ravi approved at c100000 (before a force-push)');
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
+    expect(wiring.body).toContain('approved by kim before a force-push; files unchanged, approval carried over ↻');
+    expect(core.body).toContain(`[diff since approval](https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')})`);
   });
 
   it('a merged pull request keeps its place, and the next one is up', async () => {

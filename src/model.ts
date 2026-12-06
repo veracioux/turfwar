@@ -60,7 +60,14 @@ export interface Settings {
 export interface FileView extends PrFile {
   unresolvedThreads: number;
   /** Set on a stale group's files that changed after its latest approval. */
-  changeSinceApproval: null | { by: string; since: string; stats: LineStats | null };
+  changeSinceApproval: null | {
+    by: string;
+    since: string;
+    /** The approved commit, and whether it is still in the branch (no force-push since). */
+    sha: string;
+    isInBranch: boolean;
+    stats: LineStats | null;
+  };
 }
 
 export interface Approval {
@@ -68,6 +75,8 @@ export interface Approval {
   /** The approved commit, relative to the head: `HEAD`, `HEAD~2`, or a short SHA. */
   approvedAt: string;
   fresh: boolean;
+  /** Given before a force-push or restack, and still covering every file. */
+  isCarried: boolean;
 }
 
 export interface GroupView {
@@ -180,6 +189,8 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
           ? {
               by: latestStale.review.user,
               since: relativeRef(latestStale.review.commitId, data.headSha, data.commits),
+              sha: latestStale.review.commitId,
+              isInBranch: data.commits.includes(latestStale.review.commitId),
               stats: data.changedSince[latestStale.review.commitId]?.[file.path] ?? null,
             }
           : null,
@@ -195,6 +206,8 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
         user: review.user,
         approvedAt: relativeRef(review.commitId, data.headSha, data.commits),
         fresh: changed.length === 0,
+        isCarried:
+          changed.length === 0 && review.commitId !== data.headSha && !data.commits.includes(review.commitId),
       })),
       changesRequestedBy: standing
         .filter((review) => review.state === 'CHANGES_REQUESTED' && eligible(review, owners, settings))
@@ -223,6 +236,8 @@ export interface StackEntry {
   title: string;
   state: 'open' | 'merged';
   statuses: Readonly<Record<string, GroupStatus>>;
+  /** The files it changes, where known: for the "also changed in" hints. */
+  paths: readonly string[];
 }
 
 export type Level = 'full' | 'part' | 'none';

@@ -25,7 +25,7 @@ export const END_MARKER = '<!-- turfwar:end -->';
 export const NOTE_MARKER = '<!-- turfwar:note -->';
 const BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
 const STATE_PATTERN = /<!-- turfwar:state (\{[\s\S]*?\}) -->/;
-const UPDATED_PATTERN = / · last updated [^<]*/;
+const UPDATED_PATTERN = /last updated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/;
 
 /** What the map remembers between runs, kept in the description beside it. */
 export interface MapState {
@@ -92,8 +92,11 @@ export function describeGroup(group: GroupView): string {
   switch (group.kind) {
     case 'ok': {
       const latestFresh = fresh[fresh.length - 1];
-      const at =
-        latestFresh && latestFresh.approvedAt !== 'HEAD' ? `at ${latestFresh.approvedAt}, untouched since` : 'at HEAD';
+      const at = !latestFresh || latestFresh.approvedAt === 'HEAD'
+        ? 'at HEAD'
+        : latestFresh.isCarried
+          ? 'before a force-push; files unchanged, approval carried over ↻'
+          : `at ${latestFresh.approvedAt}, untouched since`;
       return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
     }
     case 'part':
@@ -107,6 +110,14 @@ export function describeGroup(group: GroupView): string {
     default:
       return 'needs review';
   }
+}
+
+/** `3rd (#103)` for each other pull request in the stack that also changes this path. */
+function alsoChangedIn(path: string, model: PrModel, context: RenderContext): string[] {
+  const entries = context.stack ?? [];
+  return entries
+    .filter((entry) => entry.number !== model.number && entry.paths.includes(path))
+    .map((entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`);
 }
 
 function groupBlock(group: GroupView, model: PrModel, context: RenderContext): string {
@@ -124,11 +135,17 @@ function groupBlock(group: GroupView, model: PrModel, context: RenderContext): s
   for (const file of group.files) {
     let line = `- [\`${file.path}\`](${fileUrl(context, model.number, file.path)}) +${file.additions} −${file.deletions}`;
     if (file.changeSinceApproval) {
-      const { by, since, stats } = file.changeSinceApproval;
+      const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
       line += ` · ${glyph(config, 'stale')} changed since ${by} approved at ${since}`;
-      if (stats) line += ` (+${stats.additions} −${stats.deletions})`;
+      if (stats) line += `: +${stats.additions} −${stats.deletions}`;
+      const diff = isInBranch
+        ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
+        : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
+      line += ` · [diff since approval](${diff})`;
     }
     if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
+    const others = alsoChangedIn(file.path, model, context);
+    if (others.length > 0) line += ` · also changed in ${others.join(', ')}`;
     lines.push(line);
   }
   if (group.teamsWithUnknownMembers.length > 0) {
@@ -143,7 +160,7 @@ function groupBlock(group: GroupView, model: PrModel, context: RenderContext): s
       .replace(/\{repo\}/g, encodeURIComponent(context.repo))
       .replace(/\{number\}/g, String(model.number))
       .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
-    lines.push('', `[Review this slice ↗](${url})`);
+    lines.push('', `[${config.sliceLinkLabel}](${url})`);
   }
   lines.push('', '</details>');
   return lines.join('\n');
@@ -211,13 +228,22 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
   if (countOf('stale')) parts.push(`${countOf('stale')} stale`);
   if (countOf('wait')) parts.push(`${countOf('wait')} need${countOf('wait') === 1 ? 's' : ''} review`);
 
-  const lines = [START_MARKER, '### Code-owner review map', ''];
-  const meta = `<sub>head \`${shortSha(model.headSha)}\` · last updated ${formatTime(context.now)}</sub>`;
-  if (groupCount === 0) lines.push(`No file in this pull request has a code owner. ${meta}`);
-  else lines.push(`${glyph(config, LEVEL_KIND[level])} ${parts.join(' · ')} ${meta}`);
+  const lines = [
+    START_MARKER,
+    '### Code-owner review map',
+    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
+    '',
+  ];
+  if (groupCount === 0) lines.push('No file in this pull request has a code owner.');
+  else lines.push(`${glyph(config, LEVEL_KIND[level])} ${parts.join(' · ')}`);
 
   if (context.stack && context.stack.length > 1) lines.push('', stackSection(model, context.stack, context));
-  if (groupCount > 0) lines.push('', '#### This pull request', '');
+  if (groupCount > 0) {
+    const inStack = context.stack && context.stack.length > 1 ? context.stack : null;
+    const position = inStack?.findIndex((entry) => entry.number === model.number) ?? -1;
+    const heading = inStack && position >= 0 ? `This PR · ${ordinal(position + 1)} (#${model.number})` : 'This pull request';
+    lines.push('', `#### ${heading}`, '');
+  }
   for (const group of model.groups) lines.push(groupBlock(group, model, context), '');
   if (model.unownedFiles.length > 0) {
     const shown = model.unownedFiles.slice(0, 10).map((file) => `\`${file.path}\``);
