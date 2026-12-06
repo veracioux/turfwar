@@ -7744,19 +7744,19 @@ function groupsTable(model, context) {
     if (isCarried && config.carriedPill)
       status.push(themedPicture(config.carriedPill, "carried over"));
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
-    const review = [escapeHtml(describeGroup(group))];
+    const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
+    const facts = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0)
-      review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
-    if (group.teamsWithUnknownMembers.length > 0)
-      review.push(`<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`);
-    rows.push(`<tr><td>${[...status, owners].join("&nbsp;")}</td><td>${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}</td><td align="right">${review.join("<br>")}</td></tr>`);
-    let summary = `${count} file${count === 1 ? "" : "s"}`;
+      facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
+    const headline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
+    let summary = count === 1 ? "File" : `${count} files`;
     if (config.sliceLink) {
       const url = config.sliceLink.replace(/\{owner\}/g, encodeURIComponent(context.owner)).replace(/\{repo\}/g, encodeURIComponent(context.repo)).replace(/\{number\}/g, String(model.number)).replace(/\{owners\}/g, encodeURIComponent(group.owners.join(" ")));
       summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
     }
     const files = group.files.map((file) => fileLine(file, model, context)).join("<br>");
-    rows.push(`<tr><td colspan="3"><details${group.kind === "ok" ? "" : " open"}><summary>${summary}</summary>${files}</details></td></tr>`);
+    const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
+    rows.push(`<tbody><tr><td>${headline}${unknownTeams}<details${group.kind === "ok" ? "" : " open"}><summary>${summary}</summary>${files}</details></td></tr></tbody>`);
   }
   rows.push("</table>");
   return rows.join(`

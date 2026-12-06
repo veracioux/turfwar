@@ -157,8 +157,9 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
 }
 
 /**
- * The mockup's owner rows, as an HTML table: a line per group (pill, owners, size, who reviews,
- * right-aligned), then its files across the full width, so long file lines never squeeze the rest.
+ * The mockup's owner rows: one bordered box per group, its status, owners, size and who reviews on
+ * one line, its files below. One cell per row keeps GitHub from drawing lines between columns, and
+ * one `<tbody>` per group keeps it from striping every second row.
  */
 function groupsTable(model: PrModel, context: RenderContext): string {
   const { config } = context;
@@ -171,17 +172,12 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const status = [statusPill(config, group.kind)];
     if (isCarried && config.carriedPill) status.push(themedPicture(config.carriedPill, 'carried over'));
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
-    const review = [escapeHtml(describeGroup(group))];
-    if (group.changesRequestedBy.length > 0) review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
-    if (group.teamsWithUnknownMembers.length > 0)
-      review.push(
-        `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
-      );
-    rows.push(
-      `<tr><td>${[...status, owners].join('&nbsp;')}</td><td>${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}</td><td align="right">${review.join('<br>')}</td></tr>`,
-    );
+    const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
+    const facts = [escapeHtml(describeGroup(group))];
+    if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
+    const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
-    let summary = `${count} file${count === 1 ? '' : 's'}`;
+    let summary = count === 1 ? 'File' : `${count} files`;
     if (config.sliceLink) {
       const url = config.sliceLink
         .replace(/\{owner\}/g, encodeURIComponent(context.owner))
@@ -191,7 +187,13 @@ function groupsTable(model: PrModel, context: RenderContext): string {
       summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
     }
     const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
-    rows.push(`<tr><td colspan="3"><details${group.kind === 'ok' ? '' : ' open'}><summary>${summary}</summary>${files}</details></td></tr>`);
+    const unknownTeams =
+      group.teamsWithUnknownMembers.length > 0
+        ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`
+        : '';
+    rows.push(
+      `<tbody><tr><td>${headline}${unknownTeams}<details${group.kind === 'ok' ? '' : ' open'}><summary>${summary}</summary>${files}</details></td></tr></tbody>`,
+    );
   }
   rows.push('</table>');
   return rows.join('\n');
