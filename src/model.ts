@@ -238,6 +238,8 @@ export interface StackEntry {
   statuses: Readonly<Record<string, GroupStatus>>;
   /** The files it changes, where known: for the "also changed in" hints. */
   paths: readonly string[];
+  /** Owner groups whose approval came before a force-push and still holds. */
+  carried: number;
 }
 
 export type Level = 'full' | 'part' | 'none';

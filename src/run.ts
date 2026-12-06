@@ -258,10 +258,13 @@ async function refreshStack(
     const built = models.get(member);
     if (built) {
       const paths = [...built.model.groups.flatMap((group) => group.files), ...built.model.unownedFiles].map((file) => file.path);
-      return { number: member, title: built.model.title, state: 'open', statuses: statusesOf(built.model), paths };
+      const carried = built.model.groups.filter(
+        (group) => group.kind === 'ok' && group.approvals.some((approval) => approval.fresh && approval.isCarried),
+      ).length;
+      return { number: member, title: built.model.title, state: 'open', statuses: statusesOf(built.model), paths, carried };
     }
     const pull = mergedPulls.find((candidate) => candidate.number === member) as PullInfo;
-    return { number: member, title: pull.title, state: 'merged', statuses: readState(pull.body)?.statuses ?? {}, paths: [] };
+    return { number: member, title: pull.title, state: 'merged', statuses: readState(pull.body)?.statuses ?? {}, paths: [], carried: 0 };
   });
 
   const outcomes: Outcome[] = [];

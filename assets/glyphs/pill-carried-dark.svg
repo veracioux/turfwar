@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="111" height="20" viewBox="0 0 111 20" role="img" aria-label="carried over">
+<rect x="0.5" y="0.5" width="110" height="19" rx="9.5" fill="#121d2f" stroke="#1f4a7a"/>
+<g transform="translate(7 3) scale(0.5833)"><g fill="none" stroke="#79c0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-13.8 5.5"/><path d="M4 12a8 8 0 0 1 13.8-5.5"/><path d="M17.5 2.5v4.5H13"/><path d="M6.5 21.5V17H11"/></g></g>
+<text x="26" y="14.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#79c0ff" textLength="76" lengthAdjust="spacing">carried over</text>
+</svg>

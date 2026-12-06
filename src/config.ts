@@ -31,6 +31,8 @@ export interface Config {
   sliceLinkLabel: string;
   /** Status pills as pictures; without them a status is its glyph and its name. */
   pills: Partial<Record<Kind, ThemedImage>>;
+  /** Marks an approval given before a force-push that still covers its files. */
+  carriedPill: ThemedImage | null;
   /** A small image before each file name. */
   fileIcon: string | null;
 }
@@ -50,6 +52,7 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
     glyphs: { ok: image('approved'), part: image('partly-approved'), stale: image('stale'), wait: image('needs-review') },
     pills: { ok: pill('approved'), part: pill('partly-approved'), stale: pill('stale'), wait: pill('needs-review') },
     fileIcon: image('file'),
+    carriedPill: pill('carried'),
   };
 }
 
@@ -64,6 +67,7 @@ export const DEFAULT_CONFIG: Config = {
   sliceLinkLabel: 'Review this slice ↗',
   pills: {},
   fileIcon: null,
+  carriedPill: null,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

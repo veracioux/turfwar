@@ -237,15 +237,15 @@ describe('stacks', () => {
 
   it('names the lowest open pull request, what blocks it, and how many sit on it', () => {
     const next = nextToLand([
-      { number: 1, title: 'one', state: 'merged', statuses: {}, paths: [] },
-      { number: 2, title: 'two', state: 'open', statuses: { a: { kind: 'ok', have: 1, need: 1 }, b: { kind: 'part', have: 1, need: 2 } }, paths: [] },
-      { number: 3, title: 'three', state: 'open', statuses: {}, paths: [] },
+      { number: 1, title: 'one', state: 'merged', statuses: {}, paths: [], carried: 0 },
+      { number: 2, title: 'two', state: 'open', statuses: { a: { kind: 'ok', have: 1, need: 1 }, b: { kind: 'part', have: 1, need: 2 } }, paths: [], carried: 0 },
+      { number: 3, title: 'three', state: 'open', statuses: {}, paths: [], carried: 0 },
     ]);
     expect(next?.entry.number).toBe(2);
     expect(next?.position).toBe(2);
     expect(next?.blockers).toEqual([{ key: 'b', status: { kind: 'part', have: 1, need: 2 } }]);
     expect(next?.above).toBe(1);
-    expect(nextToLand([{ number: 1, title: 'one', state: 'merged', statuses: {}, paths: [] }])).toBeNull();
+    expect(nextToLand([{ number: 1, title: 'one', state: 'merged', statuses: {}, paths: [], carried: 0 }])).toBeNull();
   });
 });
 

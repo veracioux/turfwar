@@ -5,7 +5,7 @@
  * Reviewers' logins are written without `@`: a description edit then notifies nobody.
  */
 import { createHash } from 'node:crypto';
-import type { Config } from './config.js';
+import type { Config, ThemedImage } from './config.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -120,28 +120,30 @@ function alsoChangedIn(path: string, model: PrModel, context: RenderContext): st
     .map((entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`);
 }
 
-/** Text for a Markdown table cell: one line, pipes escaped. */
-const tableCell = (text: string) => text.replace(/\|/g, '\\|').replace(/\n/g, ' ');
-
 /** The status as the mockup's pill (light and dark pictures), or glyph and word without pictures. */
 export function statusPill(config: Config, kind: Kind): string {
   const pill = config.pills[kind];
   if (!pill) return `${glyph(config, kind)} <b>${KIND_LABEL[kind]}</b>`;
-  return `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(pill.dark)}"><img src="${escapeHtml(pill.light)}" alt="${KIND_LABEL[kind]}" height="20"></picture>`;
+  return themedPicture(pill, KIND_LABEL[kind]);
 }
+
+const themedPicture = (image: ThemedImage, alt: string) =>
+  `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20"></picture>`;
+
+const link = (href: string, text: string) => `<a href="${escapeHtml(href)}">${text}</a>`;
 
 function fileLine(file: GroupView['files'][number], model: PrModel, context: RenderContext): string {
   const { config } = context;
   const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14"> ` : '';
-  let line = `${icon}[\`${file.path}\`](${fileUrl(context, model.number, file.path)}) +${file.additions} −${file.deletions}`;
+  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<code>${escapeHtml(file.path)}</code>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
-    line += ` · ${glyph(config, 'stale')} changed since ${by} approved at ${since}`;
+    line += ` · ${glyph(config, 'stale')} changed since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
     if (stats) line += `: +${stats.additions} −${stats.deletions}`;
     const diff = isInBranch
       ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
       : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
-    line += ` · [diff since approval](${diff})`;
+    line += ` · ${link(diff, 'diff since approval')}`;
   }
   if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
   const others = alsoChangedIn(file.path, model, context);
@@ -149,34 +151,44 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
   return line;
 }
 
-/** One bordered row per owner group: status, owners, its files (expandable), and who reviews. */
+/**
+ * The mockup's owner rows, as an HTML table: a line per group (pill, owners, size, who reviews,
+ * right-aligned), then its files across the full width, so long file lines never squeeze the rest.
+ */
 function groupsTable(model: PrModel, context: RenderContext): string {
   const { config } = context;
-  const rows = ['| Status | Owner | Files | Review |', '| :-- | :-- | :-- | --: |'];
+  const rows: string[] = ['<table>'];
   for (const group of model.groups) {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
-    const files =
-      `<details${group.kind === 'ok' ? '' : ' open'}><summary>${count} file${count === 1 ? '' : 's'} · +${additions} −${deletions}</summary>` +
-      `${group.files.map((file) => fileLine(file, model, context)).join('<br>')}</details>`;
+    const isCarried = group.kind === 'ok' && group.approvals.some((approval) => approval.fresh && approval.isCarried);
+    const status = [statusPill(config, group.kind)];
+    if (isCarried && config.carriedPill) status.push(themedPicture(config.carriedPill, 'carried over'));
+    const owners = group.owners.map((owner) => `<b><samp>${escapeHtml(owner)}</samp></b>`).join(' or ');
     const review = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0) review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
     if (group.teamsWithUnknownMembers.length > 0)
       review.push(
         `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
       );
+    rows.push(
+      `<tr><td>${status.join(' ')}</td><td>${owners}</td><td>${count} file${count === 1 ? '' : 's'} · +${additions} −${deletions}</td><td align="right">${review.join('<br>')}</td></tr>`,
+    );
+
+    let summary = `${count} file${count === 1 ? '' : 's'}`;
     if (config.sliceLink) {
       const url = config.sliceLink
         .replace(/\{owner\}/g, encodeURIComponent(context.owner))
         .replace(/\{repo\}/g, encodeURIComponent(context.repo))
         .replace(/\{number\}/g, String(model.number))
         .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
-      review.push(`[${config.sliceLinkLabel}](${url})`);
+      summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
     }
-    const owners = group.owners.map((owner) => `**\`${owner}\`**`).join(' or ');
-    rows.push(`| ${tableCell(statusPill(config, group.kind))} | ${tableCell(owners)} | ${tableCell(files)} | ${tableCell(review.join('<br>'))} |`);
+    const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
+    rows.push(`<tr><td colspan="4"><details${group.kind === 'ok' ? '' : ' open'}><summary>${summary}</summary>${files}</details></td></tr>`);
   }
+  rows.push('</table>');
   return rows.join('\n');
 }
 
@@ -220,6 +232,13 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
     const owners = key.split(' ').map((owner) => `\`${owner}\``).join(' or ');
     lines.push(`| ${owners} | ${cells.join(' | ')} |`);
   }
+  const carried = entries.reduce((sum, entry) => sum + entry.carried, 0);
+  if (carried > 0)
+    lines.push(
+      '',
+      '> [!NOTE]',
+      `> ↻ ${carried} approval${carried === 1 ? ' was' : 's were'} given before a force-push or restack and still count${carried === 1 ? 's' : ''}: the owner's files are byte-identical since.`,
+    );
   lines.push(
     '',
     `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review · — no files for that owner</sub>`,
