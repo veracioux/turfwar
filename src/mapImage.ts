@@ -24,6 +24,7 @@ import {
   statusPill,
   textWidth,
 } from './drawing.js';
+import type { FileLabel } from './render.js';
 import { type GroupView, type Kind, type Level, type PrModel, type StackEntry, levelOf, nextToLand, ordinal, stackRows } from './model.js';
 
 export const MAP_WIDTH = 760;
@@ -242,9 +243,10 @@ export function landingDrawing(input: MapImageInput): { drawing: Drawing; number
     parts.push(landingLine.svg);
     return svgDocument(width, landingLine.bottom + 4, 'Next to land', parts.join(''));
   };
-  const alt = landing
-    ? `Stack. Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ', ready to merge'}.`
-    : 'Stack. Every pull request in the stack has merged.';
+  const merged = entries.filter((entry) => entry.state === 'merged').map(label);
+  const alt = (merged.length ? `Stack. Merged: ${merged.join(', ')}. ` : 'Stack. ') + (landing
+    ? `Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ', ready to merge'}.`
+    : 'Every pull request in the stack has merged.');
   return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
 }
 
@@ -374,23 +376,21 @@ export function rowDrawing(group: GroupView, who: string): Drawing {
   return both(draw, `${label} · ${group.owners.join(' or ')} · ${size} · +${additions} −${deletions} · ${who}`);
 }
 
-/** One file of a group: icon, path, +/−. Its own picture, to sit inside a link to the file. */
-export function fileDrawing(file: GroupView['files'][number]): Drawing {
+/**
+ * One file of a group: icon, its label (folders muted, the name in link blue), +/−. Its
+ * own picture, to sit inside a link to the file.
+ */
+export function fileDrawing(file: GroupView['files'][number], label?: FileLabel): Drawing {
+  const folders = label?.folders ?? '';
+  const name = label ? label.name : file.path;
   const draw = (theme: Theme) => {
     const text = TEXT[theme];
-    const line = flow(
-      [
-        iconPiece(FILE_ICON(text.muted), 15, 0),
-        textPiece(file.path, { size: 12, fill: PALETTE[theme].accent, mono: true }, 5),
-        textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
-        textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4),
-      ],
-      1,
-      10_000,
-      0,
-      22,
-    );
-    const width = 1 + 15 + 5 + Math.ceil(textWidth(file.path, 12, { mono: true })) + 8 + Math.ceil(textWidth(`+${file.additions}`, 12)) + 4 + Math.ceil(textWidth(`−${file.deletions}`, 12)) + 2;
+    const pieces: Piece[] = [iconPiece(FILE_ICON(text.muted), 15, 0)];
+    if (folders) pieces.push(textPiece(folders, { size: 12, fill: text.muted, mono: true }, 5));
+    pieces.push(textPiece(name, { size: 12, fill: PALETTE[theme].accent, mono: true }, folders ? 0 : 5));
+    pieces.push(textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8), textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4));
+    const line = flow(pieces, 1, 10_000, 0, 22);
+    const width = 1 + pieces.reduce((sum, piece, index) => sum + piece.width + (index === 0 ? 0 : (piece.gap ?? 6)), 0) + 2;
     return svgDocument(width, 22, file.path, line.svg);
   };
   return both(draw, `${file.path} +${file.additions} −${file.deletions}`);

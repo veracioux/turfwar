@@ -24,6 +24,8 @@ export interface OpenPull {
 export interface ReviewsAndThreads {
   reviews: Review[];
   unresolvedByPath: Record<string, number>;
+  /** Per path, the first comment of its oldest unresolved thread. */
+  firstUnresolvedUrlByPath: Record<string, string>;
 }
 
 export interface GitHub {
@@ -45,6 +47,8 @@ export interface GitHub {
   addLabels(number: number, labels: string[]): Promise<void>;
   removeLabel(number: number, label: string): Promise<void>;
   createComment(number: number, body: string): Promise<void>;
+  /** Every file path in the tree at a ref, or null when the tree is too large to list whole. */
+  listTreePaths(ref: string): Promise<string[] | null>;
   /** The bodies of a pull request's most recent comments, up to a hundred. */
   listRecentComments(number: number): Promise<string[]>;
   /** A branch's head commit and its tree, or null when the branch does not exist. */
@@ -183,7 +187,7 @@ export class HttpGitHub implements GitHub {
               onBehalfOf: { nodes: { combinedSlug: string }[] };
             }[];
           };
-          reviewThreads: { nodes: { isResolved: boolean; path: string }[] };
+          reviewThreads: { nodes: { isResolved: boolean; path: string; comments: { nodes: { url: string }[] } }[] };
         };
       };
     }
@@ -194,12 +198,13 @@ export class HttpGitHub implements GitHub {
             pageInfo { hasNextPage endCursor }
             nodes { author { login } state submittedAt commit { oid } onBehalfOf(first: 20) { nodes { combinedSlug } } }
           }
-          reviewThreads(first: 100) { nodes { isResolved path } }
+          reviewThreads(first: 100) { nodes { isResolved path comments(first: 1) { nodes { url } } } }
         }
       }
     }`;
     const reviews: Review[] = [];
     const unresolvedByPath: Record<string, number> = {};
+    const firstUnresolvedUrlByPath: Record<string, string> = {};
     let after: string | null = null;
     let firstPage = true;
     do {
@@ -218,14 +223,18 @@ export class HttpGitHub implements GitHub {
         });
       }
       if (firstPage) {
-        for (const thread of pull.reviewThreads.nodes)
-          if (!thread.isResolved) unresolvedByPath[thread.path] = (unresolvedByPath[thread.path] ?? 0) + 1;
+        for (const thread of pull.reviewThreads.nodes) {
+          if (thread.isResolved) continue;
+          unresolvedByPath[thread.path] = (unresolvedByPath[thread.path] ?? 0) + 1;
+          const url = thread.comments.nodes[0]?.url;
+          if (url && !firstUnresolvedUrlByPath[thread.path]) firstUnresolvedUrlByPath[thread.path] = url;
+        }
         firstPage = false;
       }
       after = pull.reviews.pageInfo.hasNextPage ? pull.reviews.pageInfo.endCursor : null;
     } while (after);
     reviews.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
-    return { reviews, unresolvedByPath };
+    return { reviews, unresolvedByPath, firstUnresolvedUrlByPath };
   }
 
   async getFileText(path: string, ref: string): Promise<string | null> {
@@ -310,6 +319,18 @@ export class HttpGitHub implements GitHub {
 
   async createComment(number: number, body: string): Promise<void> {
     await this.rest(`/issues/${number}/comments`, { method: 'POST', body: { body } });
+  }
+
+  async listTreePaths(ref: string): Promise<string[] | null> {
+    try {
+      const listing = await this.rest<{ truncated: boolean; tree: { path: string; type: string }[] }>(
+        `/git/trees/${encodeURIComponent(ref)}?recursive=1`,
+      );
+      return listing.truncated ? null : listing.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path);
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 404 || error.status === 409)) return null;
+      throw error;
+    }
   }
 
   async listRecentComments(number: number): Promise<string[]> {

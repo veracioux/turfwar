@@ -11,6 +11,7 @@ export interface FakePull extends PullInfo {
   commits: string[];
   reviews: Review[];
   unresolvedByPath: Record<string, number>;
+  firstUnresolvedUrlByPath: Record<string, string>;
 }
 
 export type Write =
@@ -28,6 +29,8 @@ export class FakeGitHub implements GitHub {
   readonly blobs = new Map<string, string>();
   readonly comparisons = new Map<string, Record<string, LineStats>>();
   readonly teams = new Map<string, string[] | null>();
+  /** Every file path at a ref, for path labels; a ref missing here lists as too large. */
+  readonly treePaths = new Map<string, string[]>();
   readonly writes: Write[] = [];
   /** Make the next write to a pull request fail with this status. */
   refuseWritesWith: number | null = null;
@@ -52,6 +55,7 @@ export class FakeGitHub implements GitHub {
       commits: [pull.headSha],
       reviews: [],
       unresolvedByPath: {},
+      firstUnresolvedUrlByPath: {},
       ...pull,
     };
     this.pulls.set(full.number, full);
@@ -69,7 +73,7 @@ export class FakeGitHub implements GitHub {
   }
 
   async getPull(number: number): Promise<PullInfo> {
-    const { files: _files, commits: _commits, reviews: _reviews, unresolvedByPath: _threads, ...info } = this.pull(number);
+    const { files: _files, commits: _commits, reviews: _reviews, unresolvedByPath: _threads, firstUnresolvedUrlByPath: _threadUrls, ...info } = this.pull(number);
     return { ...info, labels: [...info.labels] };
   }
 
@@ -83,7 +87,7 @@ export class FakeGitHub implements GitHub {
 
   async getReviewsAndThreads(number: number): Promise<ReviewsAndThreads> {
     const pull = this.pull(number);
-    return { reviews: pull.reviews, unresolvedByPath: pull.unresolvedByPath };
+    return { reviews: pull.reviews, unresolvedByPath: pull.unresolvedByPath, firstUnresolvedUrlByPath: pull.firstUnresolvedUrlByPath };
   }
 
   async getFileText(path: string, ref: string): Promise<string | null> {
@@ -131,6 +135,10 @@ export class FakeGitHub implements GitHub {
   async createComment(number: number, body: string): Promise<void> {
     this.guardWrite();
     this.writes.push({ kind: 'comment', number, body });
+  }
+
+  async listTreePaths(ref: string): Promise<string[] | null> {
+    return this.treePaths.get(ref) ?? null;
   }
 
   async listRecentComments(number: number): Promise<string[]> {

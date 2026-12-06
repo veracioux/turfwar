@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import type { Config, GlyphName, ThemedImage } from './config.js';
 import type { ImageSink } from './images.js';
+import { type PathLabel, fishSegment, fitPathLabel } from './pathLabel.js';
 import { type Drawing, MAP_WIDTH, fileDrawing, footDrawing, headDrawing, landingDrawing, pillDrawing, rowDrawing, stackDrawing } from './mapImage.js';
 import {
   type GroupStatus,
@@ -24,6 +25,46 @@ import {
 export const START_MARKER = '<!-- turfwar:start -->';
 export const END_MARKER = '<!-- turfwar:end -->';
 export const NOTE_MARKER = '<!-- turfwar:note -->';
+/** Characters a file's label may take: room for its counts and pills on the same line. */
+export const FILE_LABEL_CHARS = 40;
+/** A file's label as the map shows it: its folders (muted, each ending in `/`) and its name. */
+export interface FileLabel {
+  folders: string;
+  name: string;
+}
+/** A path, labeled and fitted to {@link FILE_LABEL_CHARS}. */
+export type FitPath = (path: string) => FileLabel;
+
+/**
+ * The file's path label ({@link pathLabeler}), fitted to `budget` characters. When it is longer than
+ * that, {@link fitPathLabel} drops folders from the front behind `…/` — the label's root-most folder too, though it is the one
+ * that tells the file apart from another of the same name. Here the folders between it and the name
+ * shrink to their first letters first (`s/checkout/w/s/c/limits/index.ts`); only when that is still
+ * too long does its `…/` take over.
+ */
+export function fitFileLabel(label: PathLabel, budget: number): FileLabel {
+  const fitted = fitPathLabel(label, null, budget);
+  const join = (folders: readonly string[]) => folders.map((folder) => `${folder}/`).join('');
+  if (!fitted.elided) return { folders: join([...fitted.fished.map(fishSegment), ...fitted.spelled]), name: fitted.name };
+  const own = label.shownSegments.slice(0, -1);
+  const folders = [...label.omittedFolders.map(fishSegment), ...own];
+  const length = () => [...join(folders)].length + [...fitted.name].length;
+  for (let index = label.omittedFolders.length + 1; index < folders.length && length() > budget; index++)
+    folders[index] = fishSegment(folders[index] as string);
+  if (own.length > 0 && length() <= budget) return { folders: join(folders), name: fitted.name };
+  return { folders: `…/${join([...fitted.fished.map(fishSegment), ...fitted.spelled])}`, name: fitted.name };
+}
+
+/**
+ * Owner groups in the order they need attention: stale first (GitHub still shows the approval, and
+ * only the changed files need another look), then needs review, partly approved, approved. Ties
+ * keep CODEOWNERS order, so rows do not move between runs that change nothing.
+ */
+const ATTENTION: Record<Kind, number> = { stale: 0, wait: 1, part: 2, ok: 3 };
+export const byAttention = (groups: readonly GroupView[]): GroupView[] =>
+  [...groups].sort((a, b) => ATTENTION[a.kind] - ATTENTION[b.kind]);
+
+
 /** Where turfwar lives: the caption under each map links to it. */
 export const PROJECT_URL = 'https://github.com/veracioux/turfwar';
 const BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
@@ -53,6 +94,8 @@ export interface RenderContext {
    * of the design, its links beside it. Without one, the map is Markdown alone.
    */
   images?: ImageSink | null;
+  /** How to label a file; without it, its whole path. */
+  fitPath?: FitPath;
 }
 
 export const KIND_LABEL: Record<Kind, string> = {
@@ -105,15 +148,18 @@ function formatTime(date: Date): string {
 
 /** One line on where a group stands and who put it there. */
 /** `a`, `a or b`, `a, b or c`, and past four names `a, b, c or 3 others`. */
-export function eitherOf(names: readonly string[]): string {
-  if (names.length > 4) return `${names.slice(0, 3).join(', ')} or ${names.length - 3} others`;
+export const eitherOf = (names: readonly string[]) => listOf(names, 'or');
+/** `a`, `a and b`, `a, b and c`, and past four names `a, b, c and 3 others`. */
+export const allOf = (names: readonly string[]) => listOf(names, 'and');
+
+function listOf(names: readonly string[], conjunction: 'or' | 'and'): string {
+  if (names.length > 4) return `${names.slice(0, 3).join(', ')} ${conjunction} ${names.length - 3} others`;
   if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(', ')} ${conjunction} ${names[names.length - 1]}`;
 }
 
 export function describeGroup(group: GroupView): string {
   const fresh = group.approvals.filter((approval) => approval.fresh);
-  const names = (list: readonly { user: string }[]) => list.map((approval) => approval.user).join(', ');
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
   const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
   switch (group.kind) {
@@ -124,19 +170,20 @@ export function describeGroup(group: GroupView): string {
         : latestFresh.isCarried
           ? 'before a force-push'
           : `at ${latestFresh.approvedAt}, untouched since`;
-      return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
+      const approvers = allOf(fresh.map((approval) => approval.user));
+      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers} ${at}`;
     }
     case 'part': {
-      const missing = group.need - group.have;
-      const more = missing === 1 ? 'one more' : `${missing} more`;
-      return `${group.have} of ${group.need} required approvals (${names(fresh)}); ${more}${others.length ? ` from ${eitherOf(others)}` : ' needed'}`;
+      // `sam approved · 1 more from noor`: who is in, and how many more from whom.
+      const more = `${group.need - group.have} more`;
+      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others)}` : `${more} needed`}`;
     }
     case 'stale': {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval) return 'approval is out of date';
       return latestApproval.approvedAt.includes('force-push')
         ? `${latestApproval.user} approved before a force-push`
-        : `${latestApproval.user} approved at ${latestApproval.approvedAt}, before the latest push`;
+        : `${latestApproval.user} approved at ${latestApproval.approvedAt}`;
     }
     default:
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : 'needs review';
@@ -158,7 +205,10 @@ const link = (href: string, text: string) => `<a href="${escapeHtml(href)}">${te
 function fileLine(file: GroupView['files'][number], model: PrModel, context: RenderContext): string {
   const { config } = context;
   const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="absmiddle"> ` : '';
-  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
+  const fitted = context.fitPath?.(file.path);
+  const shown = fitted ? `${fitted.folders}${fitted.name}` : file.path;
+  const tooltip = shown === file.path ? '' : ` title="${escapeHtml(file.path)}"`;
+  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
     const diff = isInBranch
@@ -170,7 +220,10 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
     line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
     if (counts) line += `: ${link(diff, counts)}`;
   }
-  if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
+  if (file.unresolvedThreads > 0) {
+    const words = `${file.unresolvedThreads} unresolved`;
+    line += ` · 💬 ${file.firstUnresolvedUrl ? link(file.firstUnresolvedUrl, words) : words}`;
+  }
   return line;
 }
 
@@ -182,7 +235,7 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
 function groupsTable(model: PrModel, context: RenderContext): string {
   const { config } = context;
   const rows: string[] = ['<table>'];
-  for (const group of model.groups) {
+  for (const group of byAttention(model.groups)) {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
@@ -288,16 +341,19 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
 
   if (model.groups.length > 0) {
     lines.push('', '<table>');
-    for (const group of model.groups) {
+    for (const group of byAttention(model.groups)) {
       const who = [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · ');
       const files = group.files.map((file) => {
-        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file), 'height="22" align="absmiddle"')}</a>`;
+        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
         if (change) {
           const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ''}`;
           line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, 'warn', 'stale'), inline)}</a>`;
         }
-        if (file.unresolvedThreads > 0) line += ` ${picture(pillDrawing(`${file.unresolvedThreads} unresolved`, 'warn', 'comment'), inline)}`;
+        if (file.unresolvedThreads > 0) {
+          const drawn = picture(pillDrawing(`${file.unresolvedThreads} unresolved`, 'warn', 'comment'), inline);
+          line += ` ${file.firstUnresolvedUrl ? `<a href="${file.firstUnresolvedUrl}">${drawn}</a>` : drawn}`;
+        }
         return line;
       });
       const unknownTeams =

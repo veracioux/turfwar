@@ -55,7 +55,7 @@ jobs:
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
 | `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
-| `image-branch` | | Draw the whole map as one picture, the way the design does, and publish it to this branch; the links go in a collapsed section under it. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
+| `image-branch` | | Draw the map as pictures, the way the design does, and publish them to this branch. Cut where it is clicked: owner groups fold, file lines link to their diffs. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
 
 ### Config
 

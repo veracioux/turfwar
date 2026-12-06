@@ -117,13 +117,54 @@ describe('one pull request', () => {
     expect(state?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
-    expect(pull.body).toContain('ravi approved at HEAD~1, before the latest push');
+    expect(pull.body).toContain(' · ravi approved at HEAD~1<details open>');
+    expect(pull.body).not.toContain('before the latest push');
     expect(pull.body).toContain(`changed since ravi approved at HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
     expect(pull.body).not.toContain('diff since approval');
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
     expect(note?.kind === 'comment' && note.body).toContain('Stale · <samp><span>@</span>acme/platform</samp>');
     expect(note?.kind === 'comment' && note.body).toContain('`pkg/bucket.go`');
+  });
+
+  it('lists owner groups by the attention they need: stale, needs review, partly approved, approved', async () => {
+    const pull = singlePull();
+    pull.reviews.push(
+      { user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
+      { user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
+    );
+    await refresh(github, [10], OPTIONS);
+    const order = [...(pull.body ?? '').matchAll(/<b><samp><span>@<\/span>([^<]+)<\/samp><\/b>/g)].map((match) => match[1]);
+    // payments approved, security 1 of 2, platform untouched.
+    expect(order).toEqual(['acme/platform', 'acme/security', 'acme/payments']);
+  });
+
+  it('labels files by as much of the path as tells them apart, within 40 characters', async () => {
+    const pull = singlePull();
+    pull.files.push(
+      { path: 'services/checkout/api/internal/ratelimit/middleware/token_bucket_handler.go', additions: 9, deletions: 0 },
+      { path: 'services/checkout/web/src/components/review/index.ts', additions: 1, deletions: 0 },
+      { path: 'services/checkout/web/src/components/stack/index.ts', additions: 1, deletions: 0 },
+    );
+    await refresh(github, [10], OPTIONS);
+    // Too long for 40 characters: folders shrink to first letters, the nearest spelled out while they fit.
+    expect(pull.body).toContain('<samp>s/c/a/i/r/m/token_bucket_handler.go</samp>');
+    // Two index.ts: each keeps the folder that tells it apart.
+    expect(pull.body).toContain('title="services/checkout/web/src/components/review/index.ts"><samp>s/c/web/src/components/review/index.ts</samp>');
+    expect(pull.body).toContain('<samp>s/c/web/src/components/stack/index.ts</samp>');
+  });
+
+  it('a label too long for 40 characters keeps the folder that tells it apart, and shortens the ones after it', async () => {
+    const pull = singlePull();
+    pull.files.push(
+      { path: 'services/checkout/web/src/components/limits/index.ts', additions: 1, deletions: 0 },
+      { path: 'services/storefront/web/src/components/limits/index.ts', additions: 1, deletions: 0 },
+    );
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('<samp>s/checkout/w/s/c/limits/index.ts</samp>');
+    expect(pull.body).toContain('<samp>s/storefront/w/s/c/limits/index.ts</samp>');
+    // A short path is shown whole, with no tooltip to repeat it.
+    expect(pull.body).toContain('#diff-b1606b6a7b803da7581331a0fd27a3b5f1f83db22c5d96ec6ac606668cdb7b0c"><samp>pkg/bucket.go</samp>');
   });
 
   it('never notifies anyone from the description: no @name GitHub would link as a mention', async () => {
@@ -172,6 +213,7 @@ describe('with an image branch', () => {
   it('draws the map in clickable pieces, publishes them, and only then writes the description', async () => {
     const pull = singlePull();
     pull.unresolvedByPath = { 'pkg/bucket.go': 1 };
+    pull.firstUnresolvedUrlByPath = { 'pkg/bucket.go': 'https://github.com/acme/shop/pull/10#discussion_r501' };
     await refresh(github, [10], IMAGES);
     const files = github.filesOn('turfwar-images');
     const linked = [...(pull.body ?? '').matchAll(/turfwar-images\/([0-9a-f]+\.svg)/g)].map((match) => match[1] as string);
@@ -182,7 +224,7 @@ describe('with an image branch', () => {
     expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from kim or luis"');
     // A file line is a picture inside a link to the file.
     expect(pull.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/10\/files#diff-[0-9a-f]+"><picture>[^]*?alt="services\/checkout\/handler.go \+18 −6"/);
-    expect(pull.body).toContain('alt="1 unresolved"');
+    expect(pull.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/10#discussion_r501"><picture>[^]*?alt="1 unresolved"/);
     expect(pull.body).not.toContain('Links</summary>');
     const drawnWords = [...files.values()].join('');
     for (const word of ['Code-owner review map', '@acme/payments', 'services/checkout/handler.go', '1 unresolved', 'Needs review'])
@@ -363,7 +405,7 @@ describe('a stack', () => {
     // Drawn, the map says the same in its alt text.
     await refresh(github, [102], { ...OPTIONS, imageBranch: 'turfwar-images' });
     expect(wiring.body).toContain('<a href="https://github.com/acme/shop/pull/102"><picture>');
-    expect(wiring.body).toContain('alt="Stack. Next to land: 2nd (#102) Wire it into checkout,');
+    expect(wiring.body).toContain('alt="Stack. Merged: 1st (#101). Next to land: 2nd (#102) Wire it into checkout,');
   });
 });
 

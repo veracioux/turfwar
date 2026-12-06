@@ -459,7 +459,7 @@ jobs:
   {
     const wiringPull = await getPull(wiring);
     expectThat(`#${wiring}: base is main`, wiringPull.base.ref === 'main');
-    expectThat(`#${wiring}: #${core} stays in the grid as merged`, IMAGE_BRANCH ? (readState(wiringPull.body)?.stack ?? []).includes(core) && wiringPull.body?.includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core}`) === true : glyphBefore(wiringPull.body, 'merged', `[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core")`), wiringPull.body ?? '');
+    expectThat(`#${wiring}: #${core} stays in the grid as merged`, IMAGE_BRANCH ? (readState(wiringPull.body)?.stack ?? []).includes(core) && wiringPull.body?.includes(`alt="Stack. Merged: 1st (#${core}). Next to land:`) === true : glyphBefore(wiringPull.body, 'merged', `[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core")`), wiringPull.body ?? '');
     expectThat(`#${docs}: still in the stack`, JSON.stringify(readState((await getPull(docs)).body)?.stack) === JSON.stringify([core, wiring, docs]));
   }
 

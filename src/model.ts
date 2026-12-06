@@ -42,6 +42,8 @@ export interface PrData {
   /** Every submitted review, oldest first. */
   reviews: readonly Review[];
   unresolvedByPath: Readonly<Record<string, number>>;
+  /** Per path, the first comment of its oldest unresolved thread; may be missing. */
+  firstUnresolvedUrlByPath?: Readonly<Record<string, string>>;
   /**
    * For each commit an approval was given at, other than the head: the pull request's paths whose
    * content at the head differs from that commit. The value is the change since then, or null when
@@ -59,6 +61,8 @@ export interface Settings {
 
 export interface FileView extends PrFile {
   unresolvedThreads: number;
+  /** Where the first of them is, when known. */
+  firstUnresolvedUrl: string | null;
   /** Set on a stale group's files that changed after its latest approval. */
   changeSinceApproval: null | {
     by: string;
@@ -186,6 +190,7 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
     const fileViews: FileView[] = files.map((file) => ({
       ...file,
       unresolvedThreads: data.unresolvedByPath[file.path] ?? 0,
+      firstUnresolvedUrl: data.firstUnresolvedUrlByPath?.[file.path] ?? null,
       changeSinceApproval:
         latestStale && changedPaths.has(file.path)
           ? {

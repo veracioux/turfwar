@@ -198,14 +198,16 @@ describe('group status', () => {
 
 describe('describeGroup', () => {
   it('names who can still approve, in the mockup\'s words', async () => {
-    const { describeGroup, eitherOf } = await import('../src/render.js');
+    const { allOf, describeGroup, eitherOf } = await import('../src/render.js');
     expect(describeGroup(group(pr(), '@acme/payments'))).toBe('needs review from kim or luis');
     expect(describeGroup(group(pr({ reviews: [review('sam', 'APPROVED', C3)] }), '@acme/security'))).toBe(
-      '1 of 2 required approvals (sam); one more from noor',
+      'sam approved · 1 more from noor',
     );
     expect(describeGroup(group(pr(), '@dana @acme/docs'))).toBe('needs review from dana');
     expect(eitherOf(['a', 'b', 'c'])).toBe('a, b or c');
     expect(eitherOf(['a', 'b', 'c', 'd', 'e', 'f'])).toBe('a, b, c or 3 others');
+    expect(allOf(['a', 'b'])).toBe('a and b');
+    expect(allOf(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c and 2 others');
   });
 });
 

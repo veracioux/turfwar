@@ -25,9 +25,10 @@ inputs:
     default: 'false'
   image-branch:
     description: >-
-      Draw the whole map as one picture, the way the design does, and publish it to this branch; the
-      links it cannot hold go in a collapsed section under it. Needs `contents: write`. Empty: the
-      map is Markdown alone. If the branch cannot be written, the run falls back to Markdown.
+      Draw the map as pictures, the way the design does, and publish them to this branch. The
+      drawing is cut where it is clicked: owner groups fold, file lines link to their diffs. Needs
+      `contents: write`. Empty: the map is Markdown alone. If the branch cannot be written, the run
+      falls back to Markdown.
     default: ''
 runs:
   using: node24

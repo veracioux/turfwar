@@ -7042,12 +7042,13 @@ class HttpGitHub {
             pageInfo { hasNextPage endCursor }
             nodes { author { login } state submittedAt commit { oid } onBehalfOf(first: 20) { nodes { combinedSlug } } }
           }
-          reviewThreads(first: 100) { nodes { isResolved path } }
+          reviewThreads(first: 100) { nodes { isResolved path comments(first: 1) { nodes { url } } } }
         }
       }
     }`;
     const reviews = [];
     const unresolvedByPath = {};
+    const firstUnresolvedUrlByPath = {};
     let after = null;
     let firstPage = true;
     do {
@@ -7068,15 +7069,20 @@ class HttpGitHub {
         });
       }
       if (firstPage) {
-        for (const thread of pull.reviewThreads.nodes)
-          if (!thread.isResolved)
-            unresolvedByPath[thread.path] = (unresolvedByPath[thread.path] ?? 0) + 1;
+        for (const thread of pull.reviewThreads.nodes) {
+          if (thread.isResolved)
+            continue;
+          unresolvedByPath[thread.path] = (unresolvedByPath[thread.path] ?? 0) + 1;
+          const url = thread.comments.nodes[0]?.url;
+          if (url && !firstUnresolvedUrlByPath[thread.path])
+            firstUnresolvedUrlByPath[thread.path] = url;
+        }
         firstPage = false;
       }
       after = pull.reviews.pageInfo.hasNextPage ? pull.reviews.pageInfo.endCursor : null;
     } while (after);
     reviews.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
-    return { reviews, unresolvedByPath };
+    return { reviews, unresolvedByPath, firstUnresolvedUrlByPath };
   }
   async getFileText(path, ref) {
     try {
@@ -7145,6 +7151,16 @@ class HttpGitHub {
   }
   async createComment(number, body) {
     await this.rest(`/issues/${number}/comments`, { method: "POST", body: { body } });
+  }
+  async listTreePaths(ref) {
+    try {
+      const listing = await this.rest(`/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+      return listing.truncated ? null : listing.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 404 || error.status === 409))
+        return null;
+      throw error;
+    }
   }
   async listRecentComments(number) {
     const comments = await this.rest(`/issues/${number}/comments?per_page=100&sort=created&direction=desc`);
@@ -7577,6 +7593,85 @@ async function publishImages(github, branch, files) {
   }
 }
 
+// src/pathLabel.ts
+var PATH_LABEL_FEW = 3;
+var PATH_SUFFIX_DEPTH = 6;
+var segmentsOf = (path) => path.split("/").filter((segment) => segment !== "");
+function countPathSuffixes(files, maxDepth = Number.POSITIVE_INFINITY) {
+  const counts = new Map;
+  for (const file of new Set(files)) {
+    const segments = segmentsOf(file);
+    const deepest = Math.min(segments.length, maxDepth);
+    for (let depth = 1;depth <= deepest; depth++) {
+      const suffix = segments.slice(-depth).join("/");
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+function pathLabeler(changedPaths, repo, { few = PATH_LABEL_FEW } = {}) {
+  const known = new Set(changedPaths);
+  const inPull = countPathSuffixes(known);
+  return (path) => {
+    const segments = segmentsOf(path);
+    const extra = known.has(path) ? 0 : 1;
+    for (let depth = 1;depth < segments.length; depth++) {
+      const suffix = segments.slice(-depth).join("/");
+      const sharedInPull = (inPull.get(suffix) ?? 0) + extra > 1;
+      const commonInRepo = (repo?.get(suffix) ?? 0) > few;
+      if (!sharedInPull && !commonInRepo) {
+        return {
+          path,
+          omittedFolders: segments.slice(0, -depth),
+          shownSegments: segments.slice(-depth)
+        };
+      }
+    }
+    return { path, omittedFolders: [], shownSegments: segments };
+  };
+}
+var graphemes = (text) => {
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    return Array.from(segmenter.segment(text), (part) => part.segment);
+  }
+  return Array.from(text);
+};
+function fishSegment(segment) {
+  if (segment.startsWith(".") && segment.length > 1) {
+    return `.${graphemes(segment.slice(1))[0] ?? ""}`;
+  }
+  return graphemes(segment)[0] ?? "";
+}
+var ELIDED_FOLDERS = "…/";
+var lengthOf = (fished, spelled, file) => fished.reduce((sum, folder) => sum + graphemes(fishSegment(folder)).length + 1, 0) + spelled.reduce((sum, folder) => sum + graphemes(folder).length + 1, 0) + graphemes(file).length;
+function fitPathLabel(label, line, budget) {
+  const name = label.shownSegments[label.shownSegments.length - 1] ?? label.path;
+  const file = `${name}${line != null ? `:${line}` : ""}`;
+  const spelled = label.shownSegments.slice(0, -1);
+  let fished = label.omittedFolders;
+  let length = lengthOf(fished, spelled, file);
+  while (fished.length > 0) {
+    const nearest = fished[fished.length - 1] ?? "";
+    const grown = length - graphemes(fishSegment(nearest)).length + graphemes(nearest).length;
+    if (grown > budget)
+      break;
+    fished = fished.slice(0, -1);
+    spelled.unshift(nearest);
+    length = grown;
+  }
+  if (length <= budget)
+    return { fished, spelled, name, elided: false, length };
+  const prefix = graphemes(ELIDED_FOLDERS).length;
+  let kept = { fished: [...fished], spelled: [...spelled] };
+  let keptLength = prefix + lengthOf(kept.fished, kept.spelled, file);
+  while (keptLength > budget && (kept.fished.length > 0 || kept.spelled.length > 0)) {
+    kept = kept.fished.length > 0 ? { fished: kept.fished.slice(1), spelled: kept.spelled } : { fished: kept.fished, spelled: kept.spelled.slice(1) };
+    keptLength = prefix + lengthOf(kept.fished, kept.spelled, file);
+  }
+  return { ...kept, name, elided: true, length: keptLength };
+}
+
 // src/model.ts
 var lower = (value) => value.toLowerCase();
 function relativeRef(sha, head, commits) {
@@ -7651,6 +7746,7 @@ function buildModel(data, codeowners, settings) {
     const fileViews = files.map((file) => ({
       ...file,
       unresolvedThreads: data.unresolvedByPath[file.path] ?? 0,
+      firstUnresolvedUrl: data.firstUnresolvedUrlByPath?.[file.path] ?? null,
       changeSinceApproval: latestStale && changedPaths.has(file.path) ? {
         by: latestStale.review.user,
         since: relativeRef(latestStale.review.commitId, data.headSha, data.commits),
@@ -7967,7 +8063,8 @@ function landingDrawing(input) {
     parts.push(landingLine.svg);
     return svgDocument(width, landingLine.bottom + 4, "Next to land", parts.join(""));
   };
-  const alt = landing ? `Stack. Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ", ready to merge"}.` : "Stack. Every pull request in the stack has merged.";
+  const merged = entries.filter((entry) => entry.state === "merged").map(label);
+  const alt = (merged.length ? `Stack. Merged: ${merged.join(", ")}. ` : "Stack. ") + (landing ? `Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ", ready to merge"}.` : "Every pull request in the stack has merged.");
   return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
 }
 function stackDrawing(input) {
@@ -8078,16 +8175,18 @@ function rowDrawing(group, who) {
   const label = { ok: "Approved", part: "Partly approved", stale: "Stale", wait: "Needs review" }[group.kind];
   return both(draw, `${label} · ${group.owners.join(" or ")} · ${size} · +${additions} −${deletions} · ${who}`);
 }
-function fileDrawing(file) {
+function fileDrawing(file, label) {
+  const folders = label?.folders ?? "";
+  const name = label ? label.name : file.path;
   const draw = (theme) => {
     const text = TEXT[theme];
-    const line = flow([
-      iconPiece(FILE_ICON(text.muted), 15, 0),
-      textPiece(file.path, { size: 12, fill: PALETTE[theme].accent, mono: true }, 5),
-      textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8),
-      textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4)
-    ], 1, 1e4, 0, 22);
-    const width = 1 + 15 + 5 + Math.ceil(textWidth(file.path, 12, { mono: true })) + 8 + Math.ceil(textWidth(`+${file.additions}`, 12)) + 4 + Math.ceil(textWidth(`−${file.deletions}`, 12)) + 2;
+    const pieces = [iconPiece(FILE_ICON(text.muted), 15, 0)];
+    if (folders)
+      pieces.push(textPiece(folders, { size: 12, fill: text.muted, mono: true }, 5));
+    pieces.push(textPiece(name, { size: 12, fill: PALETTE[theme].accent, mono: true }, folders ? 0 : 5));
+    pieces.push(textPiece(`+${file.additions}`, { size: 12, fill: text.add }, 8), textPiece(`−${file.deletions}`, { size: 12, fill: text.del }, 4));
+    const line = flow(pieces, 1, 1e4, 0, 22);
+    const width = 1 + pieces.reduce((sum, piece, index) => sum + piece.width + (index === 0 ? 0 : piece.gap ?? 6), 0) + 2;
     return svgDocument(width, 22, file.path, line.svg);
   };
   return both(draw, `${file.path} +${file.additions} −${file.deletions}`);
@@ -8122,6 +8221,23 @@ function footDrawing(input) {
 var START_MARKER = "<!-- turfwar:start -->";
 var END_MARKER = "<!-- turfwar:end -->";
 var NOTE_MARKER = "<!-- turfwar:note -->";
+var FILE_LABEL_CHARS = 40;
+function fitFileLabel(label, budget) {
+  const fitted = fitPathLabel(label, null, budget);
+  const join = (folders) => folders.map((folder) => `${folder}/`).join("");
+  if (!fitted.elided)
+    return { folders: join([...fitted.fished.map(fishSegment), ...fitted.spelled]), name: fitted.name };
+  const own = label.shownSegments.slice(0, -1);
+  const folders = [...label.omittedFolders.map(fishSegment), ...own];
+  const length = () => [...join(folders)].length + [...fitted.name].length;
+  for (let index = label.omittedFolders.length + 1;index < folders.length && length() > budget; index++)
+    folders[index] = fishSegment(folders[index]);
+  if (own.length > 0 && length() <= budget)
+    return { folders: join(folders), name: fitted.name };
+  return { folders: `…/${join([...fitted.fished.map(fishSegment), ...fitted.spelled])}`, name: fitted.name };
+}
+var ATTENTION = { stale: 0, wait: 1, part: 2, ok: 3 };
+var byAttention = (groups) => [...groups].sort((a, b) => ATTENTION[a.kind] - ATTENTION[b.kind]);
 var PROJECT_URL = "https://github.com/veracioux/turfwar";
 var BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
 var STATE_PATTERN = /<!-- turfwar:state (\{[\s\S]*?\}) -->/;
@@ -8155,34 +8271,35 @@ function fileUrl(context, number, path) {
 function formatTime(date) {
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
-function eitherOf(names) {
+var eitherOf = (names) => listOf(names, "or");
+var allOf = (names) => listOf(names, "and");
+function listOf(names, conjunction) {
   if (names.length > 4)
-    return `${names.slice(0, 3).join(", ")} or ${names.length - 3} others`;
+    return `${names.slice(0, 3).join(", ")} ${conjunction} ${names.length - 3} others`;
   if (names.length <= 1)
     return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
 }
 function describeGroup(group) {
   const fresh = group.approvals.filter((approval) => approval.fresh);
-  const names = (list) => list.map((approval) => approval.user).join(", ");
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
   const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
   switch (group.kind) {
     case "ok": {
       const latestFresh = fresh[fresh.length - 1];
       const at = !latestFresh || latestFresh.approvedAt === "HEAD" ? "at HEAD" : latestFresh.isCarried ? "before a force-push" : `at ${latestFresh.approvedAt}, untouched since`;
-      return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
+      const approvers = allOf(fresh.map((approval) => approval.user));
+      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers} ${at}`;
     }
     case "part": {
-      const missing = group.need - group.have;
-      const more = missing === 1 ? "one more" : `${missing} more`;
-      return `${group.have} of ${group.need} required approvals (${names(fresh)}); ${more}${others.length ? ` from ${eitherOf(others)}` : " needed"}`;
+      const more = `${group.need - group.have} more`;
+      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others)}` : `${more} needed`}`;
     }
     case "stale": {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval)
         return "approval is out of date";
-      return latestApproval.approvedAt.includes("force-push") ? `${latestApproval.user} approved before a force-push` : `${latestApproval.user} approved at ${latestApproval.approvedAt}, before the latest push`;
+      return latestApproval.approvedAt.includes("force-push") ? `${latestApproval.user} approved before a force-push` : `${latestApproval.user} approved at ${latestApproval.approvedAt}`;
     }
     default:
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : "needs review";
@@ -8199,7 +8316,10 @@ var link = (href, text) => `<a href="${escapeHtml(href)}">${text}</a>`;
 function fileLine(file, model, context) {
   const { config } = context;
   const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="absmiddle"> ` : "";
-  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
+  const fitted = context.fitPath?.(file.path);
+  const shown = fitted ? `${fitted.folders}${fitted.name}` : file.path;
+  const tooltip = shown === file.path ? "" : ` title="${escapeHtml(file.path)}"`;
+  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
     const diff = isInBranch ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
@@ -8209,14 +8329,16 @@ function fileLine(file, model, context) {
     if (counts)
       line += `: ${link(diff, counts)}`;
   }
-  if (file.unresolvedThreads > 0)
-    line += ` · \uD83D\uDCAC ${file.unresolvedThreads} unresolved`;
+  if (file.unresolvedThreads > 0) {
+    const words = `${file.unresolvedThreads} unresolved`;
+    line += ` · \uD83D\uDCAC ${file.firstUnresolvedUrl ? link(file.firstUnresolvedUrl, words) : words}`;
+  }
   return line;
 }
 function groupsTable(model, context) {
   const { config } = context;
   const rows = ["<table>"];
-  for (const group of model.groups) {
+  for (const group of byAttention(model.groups)) {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
@@ -8296,17 +8418,19 @@ function renderMapImage(model, state, context, images) {
     lines.push("", picture(stack, wide));
   if (model.groups.length > 0) {
     lines.push("", "<table>");
-    for (const group of model.groups) {
+    for (const group of byAttention(model.groups)) {
       const who = [describeGroup(group), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(", ")}`] : []].join(" · ");
       const files = group.files.map((file) => {
-        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file), 'height="22" align="absmiddle"')}</a>`;
+        let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
         if (change) {
           const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ""}`;
           line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, "warn", "stale"), inline)}</a>`;
         }
-        if (file.unresolvedThreads > 0)
-          line += ` ${picture(pillDrawing(`${file.unresolvedThreads} unresolved`, "warn", "comment"), inline)}`;
+        if (file.unresolvedThreads > 0) {
+          const drawn = picture(pillDrawing(`${file.unresolvedThreads} unresolved`, "warn", "comment"), inline);
+          line += ` ${file.firstUnresolvedUrl ? `<a href="${file.firstUnresolvedUrl}">${drawn}</a>` : drawn}`;
+        }
         return line;
       });
       const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
@@ -8472,6 +8596,7 @@ class Caches {
   codeowners = new Map;
   configs = new Map;
   teams = new Map;
+  suffixes = new Map;
   constructor(github, options) {
     this.github = github;
     this.options = options;
@@ -8504,6 +8629,14 @@ class Caches {
     }
     return config;
   }
+  suffixCountsAt(ref) {
+    let counts = this.suffixes.get(ref);
+    if (!counts) {
+      counts = this.github.listTreePaths(ref).then((paths) => paths ? countPathSuffixes(paths, PATH_SUFFIX_DEPTH) : null);
+      this.suffixes.set(ref, counts);
+    }
+    return counts;
+  }
   teamMembers(teamKey) {
     let members = this.teams.get(teamKey);
     if (!members) {
@@ -8517,7 +8650,7 @@ class Caches {
 async function loadPrData(github, pull) {
   const files = await github.listPullFiles(pull.number);
   const commits = await github.listPullCommits(pull.number);
-  const { reviews, unresolvedByPath } = await github.getReviewsAndThreads(pull.number);
+  const { reviews, unresolvedByPath, firstUnresolvedUrlByPath } = await github.getReviewsAndThreads(pull.number);
   const approvedShas = [
     ...new Set(standingReviews2(reviews).filter((review) => review.state === "APPROVED" && review.commitId !== pull.headSha).map((review) => review.commitId))
   ];
@@ -8540,6 +8673,7 @@ async function loadPrData(github, pull) {
     files,
     reviews,
     unresolvedByPath,
+    firstUnresolvedUrlByPath,
     changedSince
   };
 }
@@ -8587,7 +8721,8 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
       required: (groupKey) => requiredApprovals(config, groupKey),
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null
     });
-    models.set(member, { model, config });
+    const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
+    models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
   }
   const entries = stackNumbers.map((member) => {
     const built = models.get(member);
@@ -8598,7 +8733,7 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
   });
   const now = options.now();
   const renderAll = (images) => new Map(chain.map((member) => {
-    const { model, config } = models.get(member);
+    const { model, config, fitPath } = models.get(member);
     const state = { v: 1, head: model.headSha, stack: stackNumbers, statuses: statusesOf(model) };
     const context = {
       owner: options.owner,
@@ -8607,7 +8742,8 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
       config,
       stack: stackNumbers.length > 1 ? entries : null,
       now,
-      images
+      images,
+      fitPath
     };
     return [member, renderMap(model, state, context)];
   }));

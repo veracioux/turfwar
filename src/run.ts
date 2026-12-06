@@ -6,6 +6,7 @@ import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCod
 import { type Config, defaultConfig, parseConfig, requiredApprovals } from './config.js';
 import type { GitHub, OpenPull, PullInfo } from './github.js';
 import { BranchImages, type ImageSink, branchRawUrl, publishImages } from './images.js';
+import { PATH_SUFFIX_DEPTH, type PathSuffixCounts, countPathSuffixes, pathLabeler } from './pathLabel.js';
 import {
   type LineStats,
   type PrData,
@@ -15,7 +16,7 @@ import {
   buildModel,
   statusesOf,
 } from './model.js';
-import { type MapState, differsMeaningfully, noteMark, readState, renderMap, renderNote, spliceMap } from './render.js';
+import { FILE_LABEL_CHARS, type FitPath, fitFileLabel, type MapState, differsMeaningfully, noteMark, readState, renderMap, renderNote, spliceMap } from './render.js';
 
 export interface Logger {
   info(message: string): void;
@@ -123,6 +124,7 @@ class Caches {
   private readonly codeowners = new Map<string, Promise<CodeownersFile | null>>();
   private readonly configs = new Map<string, Promise<Config>>();
   private readonly teams = new Map<string, Promise<string[] | null>>();
+  private readonly suffixes = new Map<string, Promise<PathSuffixCounts | null>>();
 
   constructor(
     private readonly github: GitHub,
@@ -160,6 +162,16 @@ class Caches {
     return config;
   }
 
+  /** How many files at a ref end with each path suffix: what tells a label `index.ts` names nothing. */
+  suffixCountsAt(ref: string): Promise<PathSuffixCounts | null> {
+    let counts = this.suffixes.get(ref);
+    if (!counts) {
+      counts = this.github.listTreePaths(ref).then((paths) => (paths ? countPathSuffixes(paths, PATH_SUFFIX_DEPTH) : null));
+      this.suffixes.set(ref, counts);
+    }
+    return counts;
+  }
+
   teamMembers(teamKey: string): Promise<string[] | null> {
     let members = this.teams.get(teamKey);
     if (!members) {
@@ -174,7 +186,7 @@ class Caches {
 async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
   const files = await github.listPullFiles(pull.number);
   const commits = await github.listPullCommits(pull.number);
-  const { reviews, unresolvedByPath } = await github.getReviewsAndThreads(pull.number);
+  const { reviews, unresolvedByPath, firstUnresolvedUrlByPath } = await github.getReviewsAndThreads(pull.number);
 
   // Which files changed since each standing approval, by blob: a rebase that leaves a file alone
   // keeps its approval, an amend that touches it does not.
@@ -205,6 +217,7 @@ async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
     files,
     reviews,
     unresolvedByPath,
+    firstUnresolvedUrlByPath,
     changedSince,
   };
 }
@@ -240,7 +253,7 @@ async function refreshStack(
   }
   const stackNumbers = [...mergedPulls.map((pull) => pull.number), ...chain];
 
-  const models = new Map<number, { model: PrModel; config: Config }>();
+  const models = new Map<number, { model: PrModel; config: Config; fitPath: FitPath }>();
   for (const member of chain) {
     const pull = pulls.get(member) as PullInfo;
     const codeowners = await caches.codeownersAt(pull.baseRef);
@@ -259,7 +272,8 @@ async function refreshStack(
       required: (groupKey) => requiredApprovals(config, groupKey),
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null,
     });
-    models.set(member, { model, config });
+    const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
+    models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
   }
 
   const entries: StackEntry[] = stackNumbers.map((member) => {
@@ -273,7 +287,7 @@ async function refreshStack(
   const renderAll = (images: ImageSink | null) =>
     new Map(
       chain.map((member) => {
-        const { model, config } = models.get(member) as { model: PrModel; config: Config };
+        const { model, config, fitPath } = models.get(member) as { model: PrModel; config: Config; fitPath: FitPath };
         const state: MapState = { v: 1, head: model.headSha, stack: stackNumbers, statuses: statusesOf(model) };
         const context = {
           owner: options.owner,
@@ -283,6 +297,7 @@ async function refreshStack(
           stack: stackNumbers.length > 1 ? entries : null,
           now,
           images,
+          fitPath,
         };
         return [member, renderMap(model, state, context)];
       }),
@@ -304,7 +319,7 @@ async function refreshStack(
   const outcomes: Outcome[] = [];
   for (const member of chain) {
     const pull = pulls.get(member) as PullInfo;
-    const { model, config } = models.get(member) as { model: PrModel; config: Config };
+    const { model, config } = models.get(member) as { model: PrModel; config: Config; fitPath: FitPath };
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member) as string;
     const body = spliceMap(pull.body, mapMarkdown);
