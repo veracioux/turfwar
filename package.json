@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "A GitHub Action that maps a pull request (and its stack) by code owner: who still has to review which files, and which approvals went stale.",
+  "license": "MIT",
   "scripts": {
     "build": "bun build src/main.ts --target=node --format=esm --outfile=dist/index.mjs",
     "test": "bun test test/",
