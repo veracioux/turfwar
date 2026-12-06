@@ -25,8 +25,6 @@ export interface Config {
   glyphs: Glyphs;
   /** Status pills as pictures; without them a status is its glyph and its name. */
   pills: Partial<Record<Kind, ThemedImage>>;
-  /** Marks an approval given before a force-push that still covers its files. */
-  carriedPill: ThemedImage | null;
   /** A small image before each file name. */
   fileIcon: string | null;
 }
@@ -46,7 +44,6 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
     glyphs: { ok: image('approved'), part: image('partly-approved'), stale: image('stale'), wait: image('needs-review') },
     pills: { ok: pill('approved'), part: pill('partly-approved'), stale: pill('stale'), wait: pill('needs-review') },
     fileIcon: image('file'),
-    carriedPill: pill('carried'),
   };
 }
 
@@ -59,7 +56,6 @@ export const DEFAULT_CONFIG: Config = {
   glyphs: DEFAULT_GLYPHS,
   pills: {},
   fileIcon: null,
-  carriedPill: null,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -142,12 +138,6 @@ export function parseConfig(
             config.pills[kind] = { light: image.light, dark: image.dark };
           else warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(', ')}, with a URL or {light, dark}`);
         }
-        break;
-      case 'carried_pill':
-        if (typeof value === 'string' && value) config.carriedPill = { light: value, dark: value };
-        else if (isRecord(value) && typeof value.light === 'string' && typeof value.dark === 'string')
-          config.carriedPill = { light: value.light, dark: value.dark };
-        else warnings.push('carried_pill must be an image URL or {light, dark}');
         break;
       case 'file_icon':
         if (typeof value === 'string' && value) config.fileIcon = value;

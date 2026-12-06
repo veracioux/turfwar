@@ -181,9 +181,7 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
-    const isCarried = group.kind === 'ok' && group.approvals.some((approval) => approval.fresh && approval.isCarried);
     const status = [statusPill(config, group.kind)];
-    if (isCarried && config.carriedPill) status.push(themedPicture(config.carriedPill, 'carried over'));
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
     const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
     const facts = [escapeHtml(describeGroup(group))];

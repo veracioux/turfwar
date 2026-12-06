@@ -234,9 +234,6 @@ async function main(): Promise<void> {
           `    light: ${assets}/pill-${name}-light.svg`,
           `    dark: ${assets}/pill-${name}-dark.svg`,
         ]),
-        'carried_pill:',
-        `  light: ${assets}/pill-carried-light.svg`,
-        `  dark: ${assets}/pill-carried-dark.svg`,
         `file_icon: ${assets}/file.svg`,
       ]
     : [];

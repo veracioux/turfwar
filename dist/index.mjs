@@ -7351,8 +7351,7 @@ function defaultConfig(assetBaseUrl) {
     ...DEFAULT_CONFIG,
     glyphs: { ok: image("approved"), part: image("partly-approved"), stale: image("stale"), wait: image("needs-review") },
     pills: { ok: pill("approved"), part: pill("partly-approved"), stale: pill("stale"), wait: pill("needs-review") },
-    fileIcon: image("file"),
-    carriedPill: pill("carried")
+    fileIcon: image("file")
   };
 }
 var DEFAULT_CONFIG = {
@@ -7363,8 +7362,7 @@ var DEFAULT_CONFIG = {
   require: {},
   glyphs: DEFAULT_GLYPHS,
   pills: {},
-  fileIcon: null,
-  carriedPill: null
+  fileIcon: null
 };
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function parseConfig(text, defaults = DEFAULT_CONFIG) {
@@ -7455,14 +7453,6 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
           else
             warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(", ")}, with a URL or {light, dark}`);
         }
-        break;
-      case "carried_pill":
-        if (typeof value === "string" && value)
-          config.carriedPill = { light: value, dark: value };
-        else if (isRecord(value) && typeof value.light === "string" && typeof value.dark === "string")
-          config.carriedPill = { light: value.light, dark: value.dark };
-        else
-          warnings.push("carried_pill must be an image URL or {light, dark}");
         break;
       case "file_icon":
         if (typeof value === "string" && value)
@@ -7742,10 +7732,7 @@ function groupsTable(model, context) {
     const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
     const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
     const count = group.files.length;
-    const isCarried = group.kind === "ok" && group.approvals.some((approval) => approval.fresh && approval.isCarried);
     const status = [statusPill(config, group.kind)];
-    if (isCarried && config.carriedPill)
-      status.push(themedPicture(config.carriedPill, "carried over"));
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
     const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
     const facts = [escapeHtml(describeGroup(group))];

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-type Kind = 'approved' | 'partly-approved' | 'stale' | 'needs-review' | 'carried';
+type Kind = 'approved' | 'partly-approved' | 'stale' | 'needs-review';
 
 const THUMB =
   '<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/><path d="M7 10v12"/>';
@@ -25,16 +25,11 @@ function icon(kind: Kind, color: string): string {
       return `<mask id="clock-cut"><rect width="24" height="24" fill="white"/><circle cx="18.5" cy="18.5" r="6.5" fill="black"/></mask><g ${stroke} mask="url(#clock-cut)">${THUMB}</g><g ${stroke}><circle cx="18.5" cy="18.5" r="4.5"/><path d="M18.5 16.4v2.1l1.4 1"/></g>`;
     case 'needs-review':
       return `<g ${stroke}><circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/></g>`;
-    case 'carried':
-      return `<g ${stroke}><path d="M20 12a8 8 0 0 1-13.8 5.5"/><path d="M4 12a8 8 0 0 1 13.8-5.5"/><path d="M17.5 2.5v4.5H13"/><path d="M6.5 21.5V17H11"/></g>`;
   }
 }
 
 // A bright green and amber on dark; darker shades of the same hues on light.
-const ICON = {
-  dark: { ok: '#00d492', warn: '#ffb900', accent: '#79c0ff' },
-  light: { ok: '#059669', warn: '#b45309', accent: '#0550ae' },
-} as const;
+const ICON = { dark: { ok: '#00d492', warn: '#ffb900' }, light: { ok: '#059669', warn: '#b45309' } } as const;
 
 // The mockup's pill colours: GitHub's success / attention / neutral, per theme.
 const PILL = {
@@ -42,22 +37,19 @@ const PILL = {
     ok: { bg: '#12261e', border: '#1f6f3a', text: '#56d364' },
     warn: { bg: '#272115', border: '#9e6a03', text: '#e3b341' },
     neutral: { bg: '#151b23', border: '#3d444d', text: '#9198a1' },
-    accent: { bg: '#121d2f', border: '#1f4a7a', text: '#79c0ff' },
   },
   light: {
     ok: { bg: '#dafbe1', border: '#aceebb', text: '#116329' },
     warn: { bg: '#fff8c5', border: '#f2d36b', text: '#6c4400' },
     neutral: { bg: '#f6f8fa', border: '#d1d9e0', text: '#59636e' },
-    accent: { bg: '#ddf4ff', border: '#b6e3ff', text: '#0550ae' },
   },
 } as const;
 
-const LABEL: Record<Kind, { text: string; width: number; tone: 'ok' | 'warn' | 'neutral' | 'accent' }> = {
+const LABEL: Record<Kind, { text: string; width: number; tone: 'ok' | 'warn' | 'neutral' }> = {
   approved: { text: 'Approved', width: 58, tone: 'ok' },
   'partly-approved': { text: 'Partly approved', width: 94, tone: 'warn' },
   stale: { text: 'Stale', width: 32, tone: 'warn' },
   'needs-review': { text: 'Needs review', width: 79, tone: 'neutral' },
-  carried: { text: 'carried over', width: 76, tone: 'accent' },
 };
 
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif";
@@ -65,7 +57,7 @@ const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,
 function pill(kind: Kind, theme: 'light' | 'dark'): string {
   const { text, width, tone } = LABEL[kind];
   const colors = PILL[theme][tone];
-  const iconColor = kind === 'approved' ? ICON[theme].ok : kind === 'carried' ? ICON[theme].accent : ICON[theme].warn;
+  const iconColor = kind === 'approved' ? ICON[theme].ok : ICON[theme].warn;
   const total = 7 + 14 + 5 + width + 9;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="20" viewBox="0 0 ${total} 20" role="img" aria-label="${text}">
 <rect x="0.5" y="0.5" width="${total - 1}" height="19" rx="9.5" fill="${colors.bg}" stroke="${colors.border}"/>
@@ -87,7 +79,7 @@ const out = join(import.meta.dir, 'glyphs');
 mkdirSync(out, { recursive: true });
 const files: Record<string, string> = { 'file.svg': FILE_ICON };
 for (const kind of Object.keys(LABEL) as Kind[]) {
-  if (kind !== 'carried') files[`${kind}.svg`] = glyph(kind);
+  files[`${kind}.svg`] = glyph(kind);
   files[`pill-${kind}-light.svg`] = pill(kind, 'light');
   files[`pill-${kind}-dark.svg`] = pill(kind, 'dark');
 }
