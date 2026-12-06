@@ -249,8 +249,6 @@ export interface StackEntry {
   title: string;
   state: 'open' | 'merged';
   statuses: Readonly<Record<string, GroupStatus>>;
-  /** The files it changes, where known: for the "also changed in" hints. */
-  paths: readonly string[];
 }
 
 export type Level = 'full' | 'part' | 'none';

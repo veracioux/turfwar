@@ -225,8 +225,7 @@ describe('a stack', () => {
     expect(docs.body).toContain('[3rd (#103)](https://github.com/acme/shop/pull/103 "Runbook") (this PR) |');
     expect(core.body?.match(/\(this PR\)/g)).toHaveLength(1);
     expect(wiring.body).toContain('#### This PR · 2nd (#102)');
-    expect(wiring.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+18 −6 · also changed in 3rd \(#103\)/);
-    expect(docs.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+3 −1 · also changed in 2nd \(#102\)/);
+    expect(wiring.body).not.toContain('also changed in');
     expect(core.body).toContain('**Next to land:** [1st (#101)]');
     expect(core.body).toContain('needs review from <samp><span>@</span>acme/platform</samp>, <samp><span>@</span>acme/security</samp> · 2 PRs stacked on it');
   });

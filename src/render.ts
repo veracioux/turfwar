@@ -132,14 +132,6 @@ export function describeGroup(group: GroupView): string {
   }
 }
 
-/** `3rd (#103)` for each other pull request in the stack that also changes this path. */
-function alsoChangedIn(path: string, model: PrModel, context: RenderContext): string[] {
-  const entries = context.stack ?? [];
-  return entries
-    .filter((entry) => entry.number !== model.number && entry.paths.includes(path))
-    .map((entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`);
-}
-
 /** The status as the mockup's pill (light and dark pictures), or glyph and word without pictures. */
 export function statusPill(config: Config, kind: Kind): string {
   const pill = config.pills[kind];
@@ -167,8 +159,6 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
     if (stats) line += `: ${link(diff, `+${stats.additions} −${stats.deletions}`)}`;
   }
   if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
-  const others = alsoChangedIn(file.path, model, context);
-  if (others.length > 0) line += ` · also changed in ${others.join(', ')}`;
   return line;
 }
 

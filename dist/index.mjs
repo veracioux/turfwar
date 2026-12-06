@@ -7702,10 +7702,6 @@ function describeGroup(group) {
       return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : "needs review";
   }
 }
-function alsoChangedIn(path, model, context) {
-  const entries = context.stack ?? [];
-  return entries.filter((entry) => entry.number !== model.number && entry.paths.includes(path)).map((entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`);
-}
 function statusPill(config, kind) {
   const pill = config.pills[kind];
   if (!pill)
@@ -7728,9 +7724,6 @@ function fileLine(file, model, context) {
   }
   if (file.unresolvedThreads > 0)
     line += ` · \uD83D\uDCAC ${file.unresolvedThreads} unresolved`;
-  const others = alsoChangedIn(file.path, model, context);
-  if (others.length > 0)
-    line += ` · also changed in ${others.join(", ")}`;
   return line;
 }
 function groupsTable(model, context) {
@@ -8077,12 +8070,10 @@ async function refreshStack(github, number, open, caches, options) {
   }
   const entries = stackNumbers.map((member) => {
     const built = models.get(member);
-    if (built) {
-      const paths = [...built.model.groups.flatMap((group) => group.files), ...built.model.unownedFiles].map((file) => file.path);
-      return { number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model), paths };
-    }
+    if (built)
+      return { number: member, title: built.model.title, state: "open", statuses: statusesOf(built.model) };
     const pull = mergedPulls.find((candidate) => candidate.number === member);
-    return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {}, paths: [] };
+    return { number: member, title: pull.title, state: "merged", statuses: readState(pull.body)?.statuses ?? {} };
   });
   const outcomes = [];
   for (const member of chain) {
