@@ -7653,7 +7653,7 @@ function escapeHtml(text) {
 }
 function glyph(config, kind) {
   const value = config.glyphs[kind];
-  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="middle">` : value;
+  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="absmiddle">` : value;
 }
 var ownerHtml = (owner) => owner.startsWith("@") ? `<samp><span>@</span>${escapeHtml(owner.slice(1))}</samp>` : `<samp>${escapeHtml(owner)}</samp>`;
 var ownerKeyHtml = (key) => key.split(" ").map(ownerHtml).join(" or ");
@@ -7697,11 +7697,11 @@ function statusPill(config, kind) {
     return `${glyph(config, kind)} <b>${KIND_LABEL[kind]}</b>`;
   return themedPicture(pill, KIND_LABEL[kind]);
 }
-var themedPicture = (image, alt) => `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="middle"></picture>`;
+var themedPicture = (image, alt) => `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="absmiddle"></picture>`;
 var link = (href, text) => `<a href="${escapeHtml(href)}">${text}</a>`;
 function fileLine(file, model, context) {
   const { config } = context;
-  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="middle"> ` : "";
+  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="absmiddle"> ` : "";
   let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;

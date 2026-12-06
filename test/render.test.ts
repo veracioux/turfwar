@@ -50,7 +50,7 @@ describe('glyph', () => {
   it('is the emoji, or an image with alt text for a URL', () => {
     expect(glyph(DEFAULT_CONFIG, 'ok')).toBe('🟢');
     const config = { ...DEFAULT_CONFIG, glyphs: { ...DEFAULT_CONFIG.glyphs, stale: 'https://example.com/stale.png' } };
-    expect(glyph(config, 'stale')).toBe('<img src="https://example.com/stale.png" alt="Stale" height="16" align="middle">');
+    expect(glyph(config, 'stale')).toBe('<img src="https://example.com/stale.png" alt="Stale" height="16" align="absmiddle">');
   });
 });
 

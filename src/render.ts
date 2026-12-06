@@ -63,7 +63,7 @@ export function escapeHtml(text: string): string {
 export function glyph(config: Config, kind: Kind): string {
   const value = config.glyphs[kind];
   return /^https?:\/\//.test(value)
-    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="middle">`
+    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="absmiddle">`
     : value;
 }
 
@@ -133,13 +133,13 @@ export function statusPill(config: Config, kind: Kind): string {
 }
 
 const themedPicture = (image: ThemedImage, alt: string) =>
-  `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="middle"></picture>`;
+  `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="absmiddle"></picture>`;
 
 const link = (href: string, text: string) => `<a href="${escapeHtml(href)}">${text}</a>`;
 
 function fileLine(file: GroupView['files'][number], model: PrModel, context: RenderContext): string {
   const { config } = context;
-  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="middle"> ` : '';
+  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="absmiddle"> ` : '';
   let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
