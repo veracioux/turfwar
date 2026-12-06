@@ -157,14 +157,23 @@ function listOf(names: readonly string[], conjunction: 'or' | 'and'): string {
   return `${names.slice(0, -1).join(', ')} ${conjunction} ${names[names.length - 1]}`;
 }
 
+/** A username in the description or a comment: `@login` in code, which GitHub never links or notifies. */
+export const userHtml = (login: string) => `<code>@${escapeHtml(login)}</code>`;
+/** A username in a picture or its alt text. */
+export const userText = (login: string) => `@${login}`;
+
 /**
- * One line on where a group stands and who put it there. With `mention`, the one person who can
- * still move the group on ({@link GroupView.soleReviewer}) is written `@login`: GitHub links it and
- * tells them.
+ * One line on where a group stands and who put it there, each person written by `user`. With
+ * `mention`, the one person who can still move the group on ({@link GroupView.soleReviewer}) is
+ * written `@login` instead: GitHub links it and tells them. Only `user` escapes anything: the rest
+ * is words, refs and SHAs.
  */
-export function describeGroup(group: GroupView, { mention = false }: { mention?: boolean } = {}): string {
+export function describeGroup(
+  group: GroupView,
+  { mention = false, user = userText }: { mention?: boolean; user?: (login: string) => string } = {},
+): string {
   const sole = group.soleReviewer;
-  const name = (login: string) => (mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${login}` : login);
+  const name = (login: string) => (mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${escapeHtml(login)}` : user(login));
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
   const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
@@ -176,13 +185,13 @@ export function describeGroup(group: GroupView, { mention = false }: { mention?:
         : latestFresh.isCarried
           ? ''
           : ` at ${latestFresh.approvedAt}, untouched since`;
-      const approvers = allOf(fresh.map((approval) => approval.user));
+      const approvers = allOf(fresh.map((approval) => name(approval.user)));
       return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers}${at}`;
     }
     case 'part': {
       // `sam approved · 1 more from noor`: who is in, and how many more from whom.
       const more = `${group.need - group.have} more`;
-      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
+      return `${allOf(fresh.map((approval) => name(approval.user)))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
     }
     case 'stale': {
       const latestApproval = group.approvals[group.approvals.length - 1];
@@ -258,8 +267,8 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
     // GitHub's math needs plain spaces around it: `&nbsp;$…$` stays source.
     const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;· ${lineCounts(additions, deletions)}`;
-    const facts = [escapeHtml(describeGroup(group, { mention: config.mention }))];
-    if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
+    const facts = [describeGroup(group, { mention: config.mention, user: userHtml })];
+    if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${group.changesRequestedBy.map(userHtml).join(', ')}`);
     const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
     const summary = count === 1 ? '1 file' : `${count} files`;
@@ -333,7 +342,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
   if (model.groups.length > 0) {
     lines.push('', '<table>');
     for (const group of byAttention(model.groups)) {
-      const who = [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · ');
+      const who = [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(', ')}`] : [])].join(' · ');
       const files = group.files.map((file) => {
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
@@ -467,10 +476,10 @@ export function renderNote(model: PrModel, staleGroups: readonly GroupView[], co
   const marks = staleGroups.map((group) => noteMark(model.headSha, group.key));
   const lines = [NOTE_MARKER, ...marks, `**${staleGroups.length === 1 ? 'An approval no longer covers' : 'Approvals no longer cover'} the latest changes**`, ''];
   for (const group of staleGroups) {
-    let text = describeGroup(group);
-    const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
+    let text = describeGroup(group, { user: userHtml });
+    const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `<code>${escapeHtml(file.path)}</code>`);
     if (changed.length > 0) text += `: ${changed.join(', ')}`;
-    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${escapeHtml(text)}`);
+    lines.push(`- ${groupGlyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${ownerKeyHtml(group.key)}: ${text}`);
   }
   lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is ${mapIs}</sub>`);
   return lines.join('\n');

@@ -234,11 +234,15 @@ describe('group status', () => {
 describe('describeGroup', () => {
   it('names who can still approve, in the mockup\'s words', async () => {
     const { allOf, describeGroup, eitherOf } = await import('../src/render.js');
-    expect(describeGroup(group(pr(), '@acme/payments'))).toBe('needs review from kim or luis');
+    expect(describeGroup(group(pr(), '@acme/payments'))).toBe('needs review from @kim or @luis');
     expect(describeGroup(group(pr({ reviews: [review('sam', 'APPROVED', C3)] }), '@acme/security'))).toBe(
-      'sam approved · 1 more from noor',
+      '@sam approved · 1 more from @noor',
     );
-    expect(describeGroup(group(pr(), '@dana @acme/docs'))).toBe('needs review from dana');
+    expect(describeGroup(group(pr(), '@dana @acme/docs'))).toBe('needs review from @dana');
+    // In the description: code, which GitHub never links; the one left who can approve, a mention.
+    const { userHtml } = await import('../src/render.js');
+    expect(describeGroup(group(pr(), '@acme/payments'), { user: userHtml })).toBe('needs review from <code>@kim</code> or <code>@luis</code>');
+    expect(describeGroup(group(pr({ author: 'kim' }), '@acme/payments'), { user: userHtml, mention: true })).toBe('needs review from @luis');
     expect(eitherOf(['a', 'b', 'c'])).toBe('a, b or c');
     expect(eitherOf(['a', 'b', 'c', 'd', 'e', 'f'])).toBe('a, b, c or 3 others');
     expect(allOf(['a', 'b'])).toBe('a and b');

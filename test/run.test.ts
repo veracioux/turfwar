@@ -76,7 +76,7 @@ describe('one pull request', () => {
     expect(pull.body?.startsWith('Adds a token bucket.\n\nCloses #3.\n\n<!-- turfwar:start -->')).toBe(true);
     expect(pull.body).toContain('0 of 3 owner groups approved · 3 need review');
     expect(pull.body).toContain('by <a href="https://github.com/veracioux/turfwar">turfwar</a> · head `a100000`');
-    expect(pull.body).toContain('needs review from kim or luis');
+    expect(pull.body).toContain('needs review from <code>@kim</code> or <code>@luis</code>');
     expect(pull.body).not.toContain('#### This');
     expect(pull.labels.sort()).toEqual(['needs:payments', 'needs:platform', 'needs:security']);
     expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
@@ -117,15 +117,15 @@ describe('one pull request', () => {
     const state = readState(pull.body);
     expect(state?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
-    expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
-    expect(pull.body).toContain(' · ravi approved at HEAD~1<details open>');
+    expect(pull.body).toContain('approved by <code>@kim</code> at HEAD~1, untouched since');
+    expect(pull.body).toContain(' · <code>@ravi</code> approved at HEAD~1<details open>');
     expect(pull.body).not.toContain('before the latest push');
     expect(pull.body).toContain(`changed since HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
     expect(pull.body).not.toContain('diff since approval');
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
     expect(note?.kind === 'comment' && note.body).toContain('Stale · <samp><span>@</span>acme/platform</samp>');
-    expect(note?.kind === 'comment' && note.body).toContain('`pkg/bucket.go`');
+    expect(note?.kind === 'comment' && note.body).toContain('<code>pkg/bucket.go</code>');
   });
 
   it('lists owner groups by the attention they need: stale, needs review, partly approved, approved', async () => {
@@ -174,7 +174,9 @@ describe('one pull request', () => {
     await refresh(github, [10], OPTIONS);
     const visible = (pull.body ?? '').replace(/<!-- turfwar:state [\s\S]*? -->/, '');
     expect(visible).toContain('<samp><span>@</span>acme/payments</samp>');
-    expect(visible).not.toMatch(/@[\w-]/);
+    expect(visible).toContain('needs review from <code>@ravi</code> or <code>@mei</code>');
+    // Every @name is a team in the span trick or a person in code: neither is linked.
+    expect(visible.replace(/<code>@[\w-]+<\/code>/g, '')).not.toMatch(/@[\w-]/);
   });
 
   it('mentions the one person who can still approve a group, unless the config says not to', async () => {
@@ -185,13 +187,13 @@ describe('one pull request', () => {
     await refresh(github, [10], OPTIONS);
     expect(pull.body).toContain('needs review from @luis');
     // Security needs two: sam approved, noor is the last.
-    expect(pull.body).toContain('sam approved · 1 more from @noor');
-    expect(pull.body).toContain('needs review from ravi or mei');
+    expect(pull.body).toContain('<code>@sam</code> approved · 1 more from @noor');
+    expect(pull.body).toContain('needs review from <code>@ravi</code> or <code>@mei</code>');
 
     github.textByRef.get('main')!['.github/turfwar.yml'] = 'mention: false\n';
     await refresh(github, [10], OPTIONS);
-    expect(pull.body).toContain('needs review from luis');
-    expect(pull.body).not.toContain('@luis');
+    expect(pull.body).toContain('needs review from <code>@luis</code>');
+    expect(pull.body).not.toMatch(/(?<!<code>)@luis/);
   });
 
   it('colours line counts with the only colour GitHub Markdown keeps: its math', async () => {
@@ -245,7 +247,7 @@ describe('with an image branch', () => {
     for (const name of linked) expect(files.has(name)).toBe(true);
     // A group's headline is the clickable summary of its files.
     expect(pull.body).toContain(`<details open><summary><picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
-    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from kim or luis"');
+    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from @kim or @luis"');
     // A file line is a picture inside a link to the file.
     expect(pull.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/10\/files#diff-[0-9a-f]+"><picture>[^]*?alt="services\/checkout\/handler.go \+18 −6"/);
     expect(pull.body).toMatch(/<a href="https:\/\/github.com\/acme\/shop\/pull\/10#discussion_r501"><picture>[^]*?alt="1 unresolved"/);
@@ -378,7 +380,7 @@ describe('a stack', () => {
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since c100000`);
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
-    expect(wiring.body).toContain('approved by kim<');
+    expect(wiring.body).toContain('approved by <code>@kim</code><');
     expect(wiring.body).not.toContain('force-push');
     expect(core.body).not.toContain('[!NOTE]');
   });
@@ -476,7 +478,7 @@ describe('with the map in a comment', () => {
     github.writes.length = 0;
     await refresh(github, [10], OPTIONS);
     expect(mapComments(10)).toEqual([first as IssueComment]);
-    expect(first?.body).toContain('approved by kim at HEAD');
+    expect(first?.body).toContain('approved by <code>@kim</code> at HEAD');
     expect(github.writes.map((write) => write.kind)).toEqual(['editComment', 'removeLabel']);
   });
 
@@ -496,7 +498,7 @@ describe('with the map in a comment', () => {
     const comments = github.comments.get(10) ?? [];
     expect(mapComments(10)).toHaveLength(1);
     expect(comments[comments.length - 1]).toBe(mapComments(10)[0]);
-    expect(comments[comments.length - 1]?.body).toContain('approved by kim at HEAD');
+    expect(comments[comments.length - 1]?.body).toContain('approved by <code>@kim</code> at HEAD');
     expect(github.writes.map((write) => write.kind)).toEqual(['comment', 'deleteComment', 'removeLabel']);
   });
 
