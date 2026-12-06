@@ -1,0 +1,302 @@
+/**
+ * One refresh: gather what GitHub knows about a pull request and the stack it sits in, rebuild
+ * the map for every open pull request in that stack, and write what changed.
+ */
+import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCodeowners } from './codeowners.js';
+import { type Config, parseConfig, requiredApprovals } from './config.js';
+import type { GitHub, OpenPull, PullInfo } from './github.js';
+import {
+  type GroupStatus,
+  type LineStats,
+  type PrData,
+  type PrModel,
+  type Review,
+  type StackEntry,
+  buildModel,
+  statusesOf,
+  transitions,
+} from './model.js';
+import { type MapState, differsMeaningfully, readState, renderMap, renderNote, spliceMap } from './render.js';
+
+export interface Logger {
+  info(message: string): void;
+  warning(message: string): void;
+}
+
+export interface RunOptions {
+  owner: string;
+  repo: string;
+  serverUrl: string;
+  configPath: string;
+  /** Compute and report, but write nothing to GitHub. */
+  dryRun: boolean;
+  now: () => Date;
+  log: Logger;
+}
+
+export interface Outcome {
+  number: number;
+  isBodyUpdated: boolean;
+  labelsAdded: string[];
+  labelsRemoved: string[];
+  noteText: string | null;
+  mapMarkdown: string;
+}
+
+/** The open pull requests chained base-to-head through `pull`, bottom first. */
+export function chainOf(pull: { number: number; headRef: string; baseRef: string }, open: readonly OpenPull[]): number[] {
+  const chain = [pull.number];
+  const chainedNumbers = new Set(chain);
+  let bottom = pull;
+  for (;;) {
+    const below = open.find((candidate) => candidate.headRef === bottom.baseRef && !chainedNumbers.has(candidate.number));
+    if (!below) break;
+    chain.unshift(below.number);
+    chainedNumbers.add(below.number);
+    bottom = below;
+  }
+  let top = pull;
+  for (;;) {
+    const above = open
+      .filter((candidate) => candidate.baseRef === top.headRef && !chainedNumbers.has(candidate.number))
+      .sort((a, b) => a.number - b.number)[0];
+    if (!above) break;
+    chain.push(above.number);
+    chainedNumbers.add(above.number);
+    top = above;
+  }
+  return chain;
+}
+
+/** Each reviewer's standing review: the last one that approved, requested changes or was dismissed. */
+function standingReviews(reviews: readonly Review[]): Review[] {
+  const byUser = new Map<string, Review>();
+  for (const review of reviews) {
+    if (review.state === 'COMMENTED' || review.state === 'PENDING') continue;
+    byUser.set(review.user.toLowerCase(), review);
+  }
+  return [...byUser.values()];
+}
+
+export function labelsFor(model: PrModel, config: Config): string[] {
+  if (config.labels === 'none') return [];
+  const labels = new Set<string>();
+  for (const group of model.groups) {
+    if (group.kind === 'ok') continue;
+    for (const owner of group.owners) {
+      if (!owner.startsWith('@')) continue;
+      const isTeam = owner.includes('/');
+      if (config.labels === 'teams' && !isTeam) continue;
+      labels.add(config.labelPrefix + (isTeam ? owner.slice(owner.indexOf('/') + 1) : owner.slice(1)));
+    }
+  }
+  return [...labels].sort();
+}
+
+export async function refresh(github: GitHub, targets: readonly number[] | 'all', options: RunOptions): Promise<Outcome[]> {
+  const open = await github.listOpenPulls();
+  const numbers = targets === 'all' ? open.map((pull) => pull.number) : targets;
+  const outcomes: Outcome[] = [];
+  const refreshedNumbers = new Set<number>();
+  const caches = new Caches(github, options);
+  for (const number of numbers) {
+    if (refreshedNumbers.has(number)) continue;
+    for (const outcome of await refreshStack(github, number, open, caches, options)) {
+      outcomes.push(outcome);
+      refreshedNumbers.add(outcome.number);
+    }
+  }
+  return outcomes;
+}
+
+/** Reads shared by every pull request in one run. */
+class Caches {
+  private readonly codeowners = new Map<string, Promise<CodeownersFile | null>>();
+  private readonly configs = new Map<string, Promise<Config>>();
+  private readonly teams = new Map<string, Promise<string[] | null>>();
+
+  constructor(
+    private readonly github: GitHub,
+    private readonly options: RunOptions,
+  ) {}
+
+  codeownersAt(ref: string): Promise<CodeownersFile | null> {
+    let file = this.codeowners.get(ref);
+    if (!file) {
+      file = (async () => {
+        for (const path of CODEOWNERS_PATHS) {
+          const text = await this.github.getFileText(path, ref);
+          if (text !== null) return parseCodeowners(text, path, ref);
+        }
+        return null;
+      })();
+      this.codeowners.set(ref, file);
+    }
+    return file;
+  }
+
+  configAt(ref: string): Promise<Config> {
+    let config = this.configs.get(ref);
+    if (!config) {
+      config = (async () => {
+        const { config: parsed, warnings } = parseConfig(await this.github.getFileText(this.options.configPath, ref));
+        for (const warning of warnings) this.options.log.warning(`${this.options.configPath}@${ref}: ${warning}`);
+        return parsed;
+      })();
+      this.configs.set(ref, config);
+    }
+    return config;
+  }
+
+  teamMembers(teamKey: string): Promise<string[] | null> {
+    let members = this.teams.get(teamKey);
+    if (!members) {
+      const [org = '', slug = ''] = teamKey.slice(1).split('/');
+      members = this.github.getTeamMembers(org, slug);
+      this.teams.set(teamKey, members);
+    }
+    return members;
+  }
+}
+
+async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
+  const files = await github.listPullFiles(pull.number);
+  const commits = await github.listPullCommits(pull.number);
+  const { reviews, unresolvedByPath } = await github.getReviewsAndThreads(pull.number);
+
+  // Which files changed since each standing approval, by blob: a rebase that leaves a file alone
+  // keeps its approval, an amend that touches it does not.
+  const approvedShas = [
+    ...new Set(
+      standingReviews(reviews)
+        .filter((review) => review.state === 'APPROVED' && review.commitId !== pull.headSha)
+        .map((review) => review.commitId),
+    ),
+  ];
+  const changedSince: Record<string, Record<string, LineStats | null>> = {};
+  if (approvedShas.length > 0) {
+    const paths = files.map((file) => file.path);
+    const pairs = [pull.headSha, ...approvedShas].flatMap((sha) => paths.map((path) => ({ sha, path })));
+    const blobs = await github.getBlobIds(pairs);
+    for (const sha of approvedShas) {
+      const changed = paths.filter((path) => blobs.get(`${sha}:${path}`) !== blobs.get(`${pull.headSha}:${path}`));
+      const stats = changed.length > 0 && commits.includes(sha) ? await github.compareFiles(sha, pull.headSha) : null;
+      changedSince[sha] = Object.fromEntries(changed.map((path) => [path, stats?.[path] ?? null]));
+    }
+  }
+
+  return {
+    number: pull.number,
+    title: pull.title,
+    headSha: pull.headSha,
+    commits,
+    files,
+    reviews,
+    unresolvedByPath,
+    changedSince,
+  };
+}
+
+async function refreshStack(
+  github: GitHub,
+  number: number,
+  open: readonly OpenPull[],
+  caches: Caches,
+  options: RunOptions,
+): Promise<Outcome[]> {
+  const trigger = await github.getPull(number);
+  if (trigger.state !== 'open') {
+    options.log.info(`#${number} is not open; nothing to do`);
+    return [];
+  }
+
+  const chain = chainOf(trigger, open);
+  const pulls = new Map<number, PullInfo>([[trigger.number, trigger]]);
+  for (const member of chain) if (!pulls.has(member)) pulls.set(member, await github.getPull(member));
+
+  // Merged pull requests drop out of the base-to-head chain; the maps remember them.
+  const rememberedNumbers: number[] = [];
+  for (const member of chain) {
+    for (const earlier of readState(pulls.get(member)?.body ?? null)?.stack ?? [])
+      if (!chain.includes(earlier) && !rememberedNumbers.includes(earlier)) rememberedNumbers.push(earlier);
+  }
+  const mergedPulls: PullInfo[] = [];
+  for (const earlier of rememberedNumbers) {
+    const pull = await github.getPull(earlier);
+    if (pull.isMerged) mergedPulls.push(pull);
+  }
+  const stackNumbers = [...mergedPulls.map((pull) => pull.number), ...chain];
+
+  const models = new Map<number, { model: PrModel; config: Config }>();
+  for (const member of chain) {
+    const pull = pulls.get(member) as PullInfo;
+    const codeowners = await caches.codeownersAt(pull.baseRef);
+    if (!codeowners) options.log.warning(`#${member}: no CODEOWNERS on ${pull.baseRef}`);
+    const config = await caches.configAt(pull.baseRef);
+    const data = await loadPrData(github, pull);
+
+    const teamKeys = new Set<string>();
+    for (const file of data.files)
+      for (const owner of (codeowners && ownersOf(codeowners, file.path)?.owners) || [])
+        if (owner.kind === 'team') teamKeys.add(codeownerKey(owner).toLowerCase());
+    const members = new Map<string, string[] | null>();
+    for (const key of teamKeys) members.set(key, (await caches.teamMembers(key)) ?? config.teams[key] ?? null);
+
+    const model = buildModel(data, codeowners, {
+      required: (groupKey) => requiredApprovals(config, groupKey),
+      membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null,
+    });
+    models.set(member, { model, config });
+  }
+
+  const entries: StackEntry[] = stackNumbers.map((member) => {
+    const built = models.get(member);
+    if (built) return { number: member, title: built.model.title, state: 'open', statuses: statusesOf(built.model) };
+    const pull = mergedPulls.find((candidate) => candidate.number === member) as PullInfo;
+    return { number: member, title: pull.title, state: 'merged', statuses: readState(pull.body)?.statuses ?? {} };
+  });
+
+  const outcomes: Outcome[] = [];
+  for (const member of chain) {
+    const pull = pulls.get(member) as PullInfo;
+    const { model, config } = models.get(member) as { model: PrModel; config: Config };
+    const statuses = statusesOf(model);
+    const state: MapState = { v: 1, head: model.headSha, stack: stackNumbers, statuses };
+    const mapMarkdown = renderMap(model, state, {
+      owner: options.owner,
+      repo: options.repo,
+      serverUrl: options.serverUrl,
+      config,
+      stack: stackNumbers.length > 1 ? entries : null,
+      now: options.now(),
+    });
+    const body = spliceMap(pull.body, mapMarkdown);
+    const outcome: Outcome = { number: member, isBodyUpdated: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
+
+    const previous = readState(pull.body);
+    if (config.notes && previous) {
+      const changes = transitions(previous.statuses as Record<string, GroupStatus>, statuses);
+      if (changes.length > 0) outcome.noteText = renderNote(model, changes, config);
+    }
+    const wantedLabels = labelsFor(model, config);
+    const currentLabels = pull.labels.filter((label) => label.startsWith(config.labelPrefix));
+    outcome.labelsAdded = wantedLabels.filter((label) => !currentLabels.includes(label));
+    outcome.labelsRemoved = currentLabels.filter((label) => !wantedLabels.includes(label));
+
+    if (!options.dryRun) {
+      try {
+        if (differsMeaningfully(pull.body, body)) {
+          await github.updatePullBody(member, body);
+          outcome.isBodyUpdated = true;
+        }
+        if (outcome.labelsAdded.length > 0) await github.addLabels(member, outcome.labelsAdded);
+        for (const label of outcome.labelsRemoved) await github.removeLabel(member, label);
+        if (outcome.noteText) await github.createComment(member, outcome.noteText);
+      } catch (error) {
+        options.log.warning(`#${member}: could not write to the pull request: ${String(error)}`);
+      }
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
+}

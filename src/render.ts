@@ -1,0 +1,282 @@
+/**
+ * Markdown for the map section of a pull request's description, and for the change notes.
+ *
+ * Only what GitHub renders in a description: tables, `<details>`, `<code>`, `<sub>`, and images.
+ * Reviewers' logins are written without `@`: a description edit then notifies nobody.
+ */
+import { createHash } from 'node:crypto';
+import type { Config } from './config.js';
+import {
+  type GroupStatus,
+  type GroupView,
+  type Kind,
+  type Level,
+  type PrModel,
+  type StackEntry,
+  type Transition,
+  levelOf,
+  nextToLand,
+  ordinal,
+  stackRows,
+} from './model.js';
+
+export const START_MARKER = '<!-- turfwar:start -->';
+export const END_MARKER = '<!-- turfwar:end -->';
+export const NOTE_MARKER = '<!-- turfwar:note -->';
+const BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
+const STATE_PATTERN = /<!-- turfwar:state (\{[\s\S]*?\}) -->/;
+const UPDATED_PATTERN = / · last updated [^<]*/;
+
+/** What the map remembers between runs, kept in the description beside it. */
+export interface MapState {
+  v: 1;
+  head: string;
+  /** Every pull request the stack has held, bottom first: merged ones stay in place. */
+  stack: number[];
+  statuses: Record<string, GroupStatus>;
+}
+
+export interface RenderContext {
+  owner: string;
+  repo: string;
+  /** `https://github.com`, or the server's own address. */
+  serverUrl: string;
+  config: Config;
+  /** The stack this pull request sits in, bottom first; null when it is on its own. */
+  stack: readonly StackEntry[] | null;
+  now: Date;
+}
+
+export const KIND_LABEL: Record<Kind, string> = {
+  ok: 'Approved',
+  part: 'Partly approved',
+  stale: 'Stale',
+  wait: 'Needs review',
+};
+
+const LEVEL_KIND: Record<Level, Kind> = { full: 'ok', part: 'part', none: 'wait' };
+
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function glyph(config: Config, kind: Kind): string {
+  const value = config.glyphs[kind];
+  return /^https?:\/\//.test(value)
+    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16">`
+    : value;
+}
+
+const ownerCode = (owner: string) => `<code>${escapeHtml(owner)}</code>`;
+const ownersCode = (group: { owners: readonly string[] }) => group.owners.map(ownerCode).join(' or ');
+const shortSha = (sha: string) => sha.slice(0, 7);
+
+export function pullUrl(context: RenderContext, number: number): string {
+  return `${context.serverUrl}/${context.owner}/${context.repo}/pull/${number}`;
+}
+
+/** GitHub's anchor for one file in the "Files changed" tab. */
+export function fileUrl(context: RenderContext, number: number, path: string): string {
+  const anchor = createHash('sha256').update(path).digest('hex');
+  return `${pullUrl(context, number)}/files#diff-${anchor}`;
+}
+
+function formatTime(date: Date): string {
+  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** One line on where a group stands and who put it there. */
+export function describeGroup(group: GroupView): string {
+  const fresh = group.approvals.filter((approval) => approval.fresh);
+  const names = (list: readonly { user: string }[]) => list.map((approval) => approval.user).join(', ');
+  switch (group.kind) {
+    case 'ok': {
+      const latestFresh = fresh[fresh.length - 1];
+      const at =
+        latestFresh && latestFresh.approvedAt !== 'HEAD' ? `at ${latestFresh.approvedAt}, untouched since` : 'at HEAD';
+      return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
+    }
+    case 'part':
+      return `${group.have} of ${group.need} approvals (${names(fresh)}); ${group.need - group.have} more needed`;
+    case 'stale': {
+      const latestApproval = group.approvals[group.approvals.length - 1];
+      return latestApproval
+        ? `${latestApproval.user} approved at ${latestApproval.approvedAt}; files changed since`
+        : 'approval is out of date';
+    }
+    default:
+      return 'needs review';
+  }
+}
+
+function groupBlock(group: GroupView, model: PrModel, context: RenderContext): string {
+  const { config } = context;
+  const extras: string[] = [];
+  if (group.changesRequestedBy.length > 0) extras.push(`changes requested by ${group.changesRequestedBy.join(', ')}`);
+  const summary = [
+    `${glyph(config, group.kind)} <b>${KIND_LABEL[group.kind]}</b>`,
+    ownersCode(group),
+    escapeHtml(describeGroup(group)),
+    ...extras.map(escapeHtml),
+  ].join(' · ');
+
+  const lines = [`<details${group.kind === 'ok' ? '' : ' open'}>`, `<summary>${summary}</summary>`, ''];
+  for (const file of group.files) {
+    let line = `- [\`${file.path}\`](${fileUrl(context, model.number, file.path)}) +${file.additions} −${file.deletions}`;
+    if (file.changeSinceApproval) {
+      const { by, since, stats } = file.changeSinceApproval;
+      line += ` · ${glyph(config, 'stale')} changed since ${by} approved at ${since}`;
+      if (stats) line += ` (+${stats.additions} −${stats.deletions})`;
+    }
+    if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
+    lines.push(line);
+  }
+  if (group.teamsWithUnknownMembers.length > 0) {
+    lines.push(
+      '',
+      `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(', ')}: list them under \`teams:\` in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
+    );
+  }
+  if (config.sliceLink) {
+    const url = config.sliceLink
+      .replace(/\{owner\}/g, encodeURIComponent(context.owner))
+      .replace(/\{repo\}/g, encodeURIComponent(context.repo))
+      .replace(/\{number\}/g, String(model.number))
+      .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
+    lines.push('', `[Review this slice ↗](${url})`);
+  }
+  lines.push('', '</details>');
+  return lines.join('\n');
+}
+
+function stackSection(model: PrModel, entries: readonly StackEntry[], context: RenderContext): string {
+  const { config } = context;
+  const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
+  const titleAttribute = (entry: StackEntry) => entry.title.replace(/["|]/g, (char) => (char === '"' ? "'" : '/'));
+  const link = (entry: StackEntry) => `[${label(entry)}](${pullUrl(context, entry.number)} "${titleAttribute(entry)}")`;
+  const lines = ['#### Stack', ''];
+
+  const landing = nextToLand(entries);
+  if (landing) {
+    const { entry, blockers, above } = landing;
+    const state =
+      blockers.length === 0
+        ? `${glyph(config, 'ok')} ready to merge`
+        : `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} needs review from ${blockers
+            .map(({ key, status }) => {
+              const owners = key.split(' ').map((owner) => `\`${owner}\``).join(' or ');
+              const note = status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : '';
+              return owners + note;
+            })
+            .join(', ')}`;
+    const stacked = above > 0 ? ` · ${above} PR${above === 1 ? '' : 's'} stacked on it` : '';
+    lines.push(`**Next to land:** ${link(entry)} ${escapeHtml(entry.title)} — ${state}${stacked}`, '');
+  } else {
+    lines.push(`${glyph(config, 'ok')} Every pull request in the stack has merged.`, '');
+  }
+
+  const header = entries.map((entry) => {
+    const text = `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} ${link(entry)}${entry.state === 'merged' ? ' · merged' : ''}`;
+    return entry.number === model.number ? `**▶ ${text}**` : text;
+  });
+  lines.push(`| Owner | ${header.join(' | ')} |`, `| --- |${' --- |'.repeat(entries.length)}`);
+  for (const key of stackRows(entries)) {
+    const cells = entries.map((entry) => {
+      const status = entry.statuses[key];
+      if (!status) return '—';
+      return status.kind === 'part' ? `${glyph(config, 'part')} ${status.have}/${status.need}` : glyph(config, status.kind);
+    });
+    const owners = key.split(' ').map((owner) => `\`${owner}\``).join(' or ');
+    lines.push(`| ${owners} | ${cells.join(' | ')} |`);
+  }
+  lines.push(
+    '',
+    `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review · — no files for that owner</sub>`,
+  );
+  return lines.join('\n');
+}
+
+function encodeState(state: MapState): string {
+  // An HTML comment ends at `--`; JSON can spell the dash as an escape instead.
+  return JSON.stringify(state).replace(/--/g, '-\\u002d');
+}
+
+export function renderMap(model: PrModel, state: MapState, context: RenderContext): string {
+  const { config } = context;
+  const groupCount = model.groups.length;
+  const countOf = (kind: Kind) => model.groups.filter((group) => group.kind === kind).length;
+  const level = levelOf(Object.fromEntries(model.groups.map((group) => [group.key, group])));
+  const parts = [`**${countOf('ok')} of ${groupCount} owner group${groupCount === 1 ? '' : 's'} approved**`];
+  if (countOf('part')) parts.push(`${countOf('part')} partly approved`);
+  if (countOf('stale')) parts.push(`${countOf('stale')} stale`);
+  if (countOf('wait')) parts.push(`${countOf('wait')} need${countOf('wait') === 1 ? 's' : ''} review`);
+
+  const lines = [START_MARKER, '### Code-owner review map', ''];
+  const meta = `<sub>head \`${shortSha(model.headSha)}\` · last updated ${formatTime(context.now)}</sub>`;
+  if (groupCount === 0) lines.push(`No file in this pull request has a code owner. ${meta}`);
+  else lines.push(`${glyph(config, LEVEL_KIND[level])} ${parts.join(' · ')} ${meta}`);
+
+  if (context.stack && context.stack.length > 1) lines.push('', stackSection(model, context.stack, context));
+  if (groupCount > 0) lines.push('', '#### This pull request', '');
+  for (const group of model.groups) lines.push(groupBlock(group, model, context), '');
+  if (model.unownedFiles.length > 0) {
+    const shown = model.unownedFiles.slice(0, 10).map((file) => `\`${file.path}\``);
+    const more = model.unownedFiles.length > 10 ? ` and ${model.unownedFiles.length - 10} more` : '';
+    lines.push(`<sub>No code owner: ${shown.join(', ')}${more}</sub>`, '');
+  }
+  lines.push(
+    '<sub>Kept current by turfwar on every push, review and restack · advisory: merging is still gated by CODEOWNERS</sub>',
+    `<!-- turfwar:state ${encodeState(state)} -->`,
+    END_MARKER,
+  );
+  return lines.join('\n');
+}
+
+/** Put the map into a description, replacing an earlier one and leaving the author's text alone. */
+export function spliceMap(body: string | null, block: string): string {
+  const text = body ?? '';
+  if (BLOCK_PATTERN.test(text)) return text.replace(BLOCK_PATTERN, () => block);
+  return text.trim() ? `${text.trimEnd()}\n\n${block}` : block;
+}
+
+export function readState(body: string | null): MapState | null {
+  const block = body?.match(BLOCK_PATTERN)?.[0];
+  const json = block?.match(STATE_PATTERN)?.[1];
+  if (!json) return null;
+  try {
+    const state = JSON.parse(json) as MapState;
+    return state?.v === 1 && Array.isArray(state.stack) && typeof state.statuses === 'object' ? state : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two descriptions differ in more than the map's timestamp. */
+export function differsMeaningfully(a: string | null, b: string): boolean {
+  return (a ?? '').replace(UPDATED_PATTERN, '') !== b.replace(UPDATED_PATTERN, '');
+}
+
+export function renderNote(model: PrModel, changes: readonly Transition[], config: Config): string {
+  const groups = new Map(model.groups.map((group) => [group.key, group]));
+  const isEveryGroupApproved = model.groups.length > 0 && model.groups.every((group) => group.kind === 'ok');
+  const headline = isEveryGroupApproved
+    ? `${glyph(config, 'ok')} **Every owner group approved**`
+    : '**Owner review status changed**';
+  const lines = [NOTE_MARKER, headline, ''];
+  for (const change of changes) {
+    const owners = change.key.split(' ').map(ownerCode).join(' or ');
+    const group = groups.get(change.key);
+    if (!change.to || !group) {
+      lines.push(`- ${owners}: no longer owns a file in this pull request`);
+      continue;
+    }
+    let text = describeGroup(group);
+    if (group.kind === 'stale') {
+      const changed = group.files.filter((file) => file.changeSinceApproval).map((file) => `\`${file.path}\``);
+      if (changed.length > 0) text += `: ${changed.join(', ')}`;
+    }
+    lines.push(`- ${glyph(config, group.kind)} ${KIND_LABEL[group.kind]} · ${owners}: ${escapeHtml(text)}`);
+  }
+  lines.push('', `<sub>At \`${shortSha(model.headSha)}\` · the full map is in the description</sub>`);
+  return lines.join('\n');
+}

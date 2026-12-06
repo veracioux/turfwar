@@ -1,0 +1,20 @@
+{
+  "name": "turfwar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A GitHub Action that maps a pull request (and its stack) by code owner: who still has to review which files, and which approvals went stale.",
+  "scripts": {
+    "build": "bun build src/main.ts --target=node --format=esm --outfile=dist/index.mjs",
+    "test": "bun test test/",
+    "typecheck": "tsc --noEmit",
+    "e2e": "bun e2e/run.ts"
+  },
+  "dependencies": {
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^5.7.0"
+  }
+}

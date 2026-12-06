@@ -1,0 +1,28 @@
+name: turfwar
+description: >-
+  Maps a pull request, and the stack it sits in, by code owner: which files each owner group has
+  to review, whose approval went stale, and what blocks the next pull request from landing.
+author: turfwar
+branding:
+  icon: users
+  color: green
+inputs:
+  token:
+    description: >-
+      Token for reading the pull request and writing its description, labels and comments. Reading
+      team members needs one that can read the organization's teams; otherwise list them in the config.
+    default: ${{ github.token }}
+  config:
+    description: Path of the config file, read from the pull request's base branch.
+    default: .github/turfwar.yml
+  pr:
+    description: >-
+      Pull request numbers to refresh (comma-separated), or "all". Empty: the event's pull request,
+      or every open one for workflow_dispatch and schedule.
+    default: ''
+  dry-run:
+    description: Compute the maps and write them to the job summary only.
+    default: 'false'
+runs:
+  using: node24
+  main: dist/index.mjs

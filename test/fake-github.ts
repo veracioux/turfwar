@@ -1,0 +1,125 @@
+/**
+ * An in-memory GitHub for the run tests: pull requests, file contents, blobs and comparisons as
+ * plain data, and a log of every write.
+ */
+import type { GitHub, OpenPull, PullInfo, ReviewsAndThreads } from '../src/github.js';
+import { GitHubError } from '../src/github.js';
+import type { LineStats, PrFile, Review } from '../src/model.js';
+
+export interface FakePull extends PullInfo {
+  files: PrFile[];
+  commits: string[];
+  reviews: Review[];
+  unresolvedByPath: Record<string, number>;
+}
+
+export type Write =
+  | { kind: 'body'; number: number; body: string }
+  | { kind: 'addLabels'; number: number; labels: string[] }
+  | { kind: 'removeLabel'; number: number; label: string }
+  | { kind: 'comment'; number: number; body: string };
+
+export class FakeGitHub implements GitHub {
+  readonly pulls = new Map<number, FakePull>();
+  /** Text of files per ref (branch name or SHA). */
+  readonly textByRef = new Map<string, Record<string, string>>();
+  /** Blob id per `${sha}:${path}`. */
+  readonly blobs = new Map<string, string>();
+  readonly comparisons = new Map<string, Record<string, LineStats>>();
+  readonly teams = new Map<string, string[] | null>();
+  readonly writes: Write[] = [];
+  /** Make the next write to a pull request fail with this status. */
+  refuseWritesWith: number | null = null;
+
+  addPull(pull: Partial<FakePull> & Pick<FakePull, 'number' | 'headRef' | 'baseRef' | 'headSha'>): FakePull {
+    const full: FakePull = {
+      title: `PR ${pull.number}`,
+      body: null,
+      state: 'open',
+      isMerged: false,
+      labels: [],
+      files: [],
+      commits: [pull.headSha],
+      reviews: [],
+      unresolvedByPath: {},
+      ...pull,
+    };
+    this.pulls.set(full.number, full);
+    return full;
+  }
+
+  private pull(number: number): FakePull {
+    const pull = this.pulls.get(number);
+    if (!pull) throw new GitHubError(404, `no pull ${number}`);
+    return pull;
+  }
+
+  private guardWrite(): void {
+    if (this.refuseWritesWith !== null) throw new GitHubError(this.refuseWritesWith, 'refused');
+  }
+
+  async getPull(number: number): Promise<PullInfo> {
+    const { files: _files, commits: _commits, reviews: _reviews, unresolvedByPath: _threads, ...info } = this.pull(number);
+    return { ...info, labels: [...info.labels] };
+  }
+
+  async listPullFiles(number: number): Promise<PrFile[]> {
+    return this.pull(number).files;
+  }
+
+  async listPullCommits(number: number): Promise<string[]> {
+    return this.pull(number).commits;
+  }
+
+  async getReviewsAndThreads(number: number): Promise<ReviewsAndThreads> {
+    const pull = this.pull(number);
+    return { reviews: pull.reviews, unresolvedByPath: pull.unresolvedByPath };
+  }
+
+  async getFileText(path: string, ref: string): Promise<string | null> {
+    return this.textByRef.get(ref)?.[path] ?? null;
+  }
+
+  async getTeamMembers(org: string, slug: string): Promise<string[] | null> {
+    return this.teams.get(`@${org}/${slug}`.toLowerCase()) ?? null;
+  }
+
+  async getBlobIds(pairs: readonly { sha: string; path: string }[]): Promise<Map<string, string | null>> {
+    return new Map(pairs.map(({ sha, path }) => [`${sha}:${path}`, this.blobs.get(`${sha}:${path}`) ?? null]));
+  }
+
+  async compareFiles(base: string, head: string): Promise<Record<string, LineStats> | null> {
+    return this.comparisons.get(`${base}...${head}`) ?? null;
+  }
+
+  async listOpenPulls(): Promise<OpenPull[]> {
+    return [...this.pulls.values()]
+      .filter((pull) => pull.state === 'open')
+      .map((pull) => ({ number: pull.number, headRef: pull.headRef, baseRef: pull.baseRef }));
+  }
+
+  async updatePullBody(number: number, body: string): Promise<void> {
+    this.guardWrite();
+    this.pull(number).body = body;
+    this.writes.push({ kind: 'body', number, body });
+  }
+
+  async addLabels(number: number, labels: string[]): Promise<void> {
+    this.guardWrite();
+    const pull = this.pull(number);
+    pull.labels = [...new Set([...pull.labels, ...labels])];
+    this.writes.push({ kind: 'addLabels', number, labels });
+  }
+
+  async removeLabel(number: number, label: string): Promise<void> {
+    this.guardWrite();
+    const pull = this.pull(number);
+    pull.labels = pull.labels.filter((currentLabel) => currentLabel !== label);
+    this.writes.push({ kind: 'removeLabel', number, label });
+  }
+
+  async createComment(number: number, body: string): Promise<void> {
+    this.guardWrite();
+    this.writes.push({ kind: 'comment', number, body });
+  }
+}

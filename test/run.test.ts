@@ -1,0 +1,278 @@
+import { beforeEach, describe, expect, it } from 'bun:test';
+import { targetsFor } from '../src/main.js';
+import { readState } from '../src/render.js';
+import { type RunOptions, chainOf, refresh } from '../src/run.js';
+import { FakeGitHub } from './fake-github.js';
+
+const CODEOWNERS = [
+  '*                  @acme/platform',
+  '/services/         @acme/payments',
+  '/config/secrets/   @acme/security',
+  '/docs/             @dana',
+].join('\n');
+
+const CONFIG = ['labels: teams', 'require:', '  "@acme/security": 2'].join('\n');
+
+const sha = (name: string) => name.padEnd(40, '0');
+
+const warnings: string[] = [];
+const OPTIONS: RunOptions = {
+  owner: 'acme',
+  repo: 'shop',
+  serverUrl: 'https://github.com',
+  configPath: '.github/turfwar.yml',
+  dryRun: false,
+  now: () => new Date('2026-12-06T12:00:00Z'),
+  log: { info: () => {}, warning: (message) => warnings.push(message) },
+};
+
+let github: FakeGitHub;
+let clock = 0;
+const at = () => `2026-12-06T11:${String(clock++).padStart(2, '0')}:00Z`;
+
+function repoWith(...branches: string[]) {
+  for (const branch of branches)
+    github.textByRef.set(branch, { '.github/CODEOWNERS': CODEOWNERS, '.github/turfwar.yml': CONFIG });
+}
+
+/** Give a commit's files blob ids; the same content string means the same blob. */
+function tree(commit: string, files: Record<string, string>) {
+  for (const [path, content] of Object.entries(files)) github.blobs.set(`${commit}:${path}`, `blob-${content}`);
+}
+
+beforeEach(() => {
+  github = new FakeGitHub();
+  github.teams.set('@acme/platform', ['ravi', 'mei']);
+  github.teams.set('@acme/payments', ['kim', 'luis']);
+  github.teams.set('@acme/security', ['sam', 'noor']);
+  warnings.length = 0;
+  repoWith('main');
+});
+
+function singlePull() {
+  const pull = github.addPull({
+    number: 10,
+    title: 'Checkout rate limit',
+    headRef: 'feature',
+    baseRef: 'main',
+    headSha: sha('a1'),
+    commits: [sha('a1')],
+    body: 'Adds a token bucket.\n\nCloses #3.',
+    files: [
+      { path: 'services/checkout/handler.go', additions: 18, deletions: 6 },
+      { path: 'pkg/bucket.go', additions: 96, deletions: 0 },
+      { path: 'config/secrets/redis.yaml', additions: 4, deletions: 0 },
+    ],
+  });
+  tree(sha('a1'), { 'services/checkout/handler.go': 'h1', 'pkg/bucket.go': 'b1', 'config/secrets/redis.yaml': 'r1' });
+  return pull;
+}
+
+describe('one pull request', () => {
+  it('writes the map under the author text, labels teams that owe a review, and posts no note the first time', async () => {
+    const pull = singlePull();
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body?.startsWith('Adds a token bucket.\n\nCloses #3.\n\n<!-- turfwar:start -->')).toBe(true);
+    expect(pull.body).toContain('**0 of 3 owner groups approved** · 3 need review');
+    expect(pull.labels.sort()).toEqual(['needs:payments', 'needs:platform', 'needs:security']);
+    expect(github.writes.filter((write) => write.kind === 'comment')).toEqual([]);
+    expect(readState(pull.body)?.statuses['@acme/security']).toEqual({ kind: 'wait', have: 0, need: 2 });
+  });
+
+  it('writes nothing on a second run when nothing changed, even though the clock moved', async () => {
+    singlePull();
+    await refresh(github, [10], OPTIONS);
+    const writesAfterFirst = github.writes.length;
+    await refresh(github, [10], { ...OPTIONS, now: () => new Date('2026-12-06T13:30:00Z') });
+    expect(github.writes.length).toBe(writesAfterFirst);
+  });
+
+  it('on an approval: the group turns green, its label goes, and a note says what changed', async () => {
+    const pull = singlePull();
+    await refresh(github, [10], OPTIONS);
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    expect(pull.labels.sort()).toEqual(['needs:platform', 'needs:security']);
+    const notes = github.writes.filter((write) => write.kind === 'comment');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.kind === 'comment' && notes[0].body).toContain('Approved · <code>@acme/payments</code>: approved by kim at HEAD');
+  });
+
+  it('on a push: an approval stays where its files are untouched and goes stale where they changed', async () => {
+    const pull = singlePull();
+    pull.reviews.push(
+      { user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
+      { user: 'ravi', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] },
+    );
+    await refresh(github, [10], OPTIONS);
+    // A second commit changes bucket.go only.
+    pull.headSha = sha('a2');
+    pull.commits = [sha('a1'), sha('a2')];
+    tree(sha('a2'), { 'services/checkout/handler.go': 'h1', 'pkg/bucket.go': 'b2', 'config/secrets/redis.yaml': 'r1' });
+    github.comparisons.set(`${sha('a1')}...${sha('a2')}`, { 'pkg/bucket.go': { additions: 6, deletions: 2 } });
+    await refresh(github, [10], OPTIONS);
+
+    const state = readState(pull.body);
+    expect(state?.statuses['@acme/payments']?.kind).toBe('ok');
+    expect(state?.statuses['@acme/platform']?.kind).toBe('stale');
+    expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
+    expect(pull.body).toContain('changed since ravi approved at HEAD~1 (+6 −2)');
+    expect(pull.labels).toContain('needs:platform');
+    const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
+    expect(note?.kind === 'comment' && note.body).toContain('Stale · <code>@acme/platform</code>');
+    expect(note?.kind === 'comment' && note.body).toContain('`pkg/bucket.go`');
+  });
+
+  it('never notifies anyone from the description: reviewers are named without @', async () => {
+    const pull = singlePull();
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).not.toContain('@kim');
+  });
+
+  it('in a dry run, computes everything and writes nothing', async () => {
+    singlePull();
+    const outcomes = await refresh(github, [10], { ...OPTIONS, dryRun: true });
+    expect(outcomes[0]?.mapMarkdown).toContain('Code-owner review map');
+    expect(outcomes[0]?.labelsAdded).toHaveLength(3);
+    expect(github.writes).toEqual([]);
+  });
+
+  it('when GitHub refuses the writes, warns and carries on', async () => {
+    singlePull();
+    github.refuseWritesWith = 403;
+    const outcomes = await refresh(github, [10], OPTIONS);
+    expect(outcomes).toHaveLength(1);
+    expect(warnings.some((warning) => warning.includes('could not write'))).toBe(true);
+  });
+
+  it('falls back to the config for teams the token cannot read', async () => {
+    github.teams.clear();
+    github.textByRef.set('main', {
+      '.github/CODEOWNERS': CODEOWNERS,
+      '.github/turfwar.yml': `${CONFIG}\nteams:\n  "@acme/payments": [kim]\n`,
+    });
+    const pull = singlePull();
+    pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    expect(readState(pull.body)?.statuses['@acme/payments']?.kind).toBe('ok');
+    expect(pull.body).toContain("Can't read the members of <code>@acme/platform</code>");
+  });
+});
+
+describe('a stack', () => {
+  function stackOfThree() {
+    repoWith('core', 'wiring');
+    const core = github.addPull({
+      number: 101,
+      title: 'Token bucket core',
+      headRef: 'core',
+      baseRef: 'main',
+      headSha: sha('c1'),
+      files: [
+        { path: 'pkg/bucket.go', additions: 96, deletions: 0 },
+        { path: 'config/secrets/redis.yaml', additions: 4, deletions: 0 },
+      ],
+    });
+    tree(sha('c1'), { 'pkg/bucket.go': 'b1', 'config/secrets/redis.yaml': 'r1' });
+    const wiring = github.addPull({
+      number: 102,
+      title: 'Wire it into checkout',
+      headRef: 'wiring',
+      baseRef: 'core',
+      headSha: sha('w1'),
+      files: [{ path: 'services/checkout/handler.go', additions: 18, deletions: 6 }],
+    });
+    tree(sha('w1'), { 'services/checkout/handler.go': 'h1' });
+    const docs = github.addPull({
+      number: 103,
+      title: 'Runbook',
+      headRef: 'docs',
+      baseRef: 'wiring',
+      headSha: sha('d1'),
+      files: [{ path: 'docs/runbook.md', additions: 22, deletions: 3 }],
+    });
+    tree(sha('d1'), { 'docs/runbook.md': 'r1' });
+    return { core, wiring, docs };
+  }
+
+  it('finds the chain from any member', async () => {
+    stackOfThree();
+    const open = await github.listOpenPulls();
+    for (const number of [101, 102, 103])
+      expect(chainOf({ ...(await github.getPull(number)) }, open)).toEqual([101, 102, 103]);
+  });
+
+  it('one event refreshes every pull request in the stack, each marked as the current column', async () => {
+    const { core, wiring, docs } = stackOfThree();
+    const outcomes = await refresh(github, [102], OPTIONS);
+    expect(outcomes.map((outcome) => outcome.number)).toEqual([101, 102, 103]);
+    for (const pull of [core, wiring, docs]) {
+      expect(pull.body).toContain('#### Stack');
+      expect(readState(pull.body)?.stack).toEqual([101, 102, 103]);
+    }
+    expect(core.body).toContain('**▶ ⚪ [1st (#101)]');
+    expect(wiring.body).toContain('**▶ ⚪ [2nd (#102)]');
+    expect(docs.body).toContain('**▶ ⚪ [3rd (#103)]');
+    expect(core.body).toContain('**Next to land:** [1st (#101)]');
+    expect(core.body).toContain('needs review from `@acme/platform`, `@acme/security` · 2 PRs stacked on it');
+  });
+
+  it('a restack that leaves a file alone keeps its approval; the amended file goes stale', async () => {
+    const { core, wiring } = stackOfThree();
+    core.reviews.push({ user: 'ravi', state: 'APPROVED', commitId: sha('c1'), submittedAt: at(), onBehalfOf: [] });
+    wiring.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('w1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [101], OPTIONS);
+
+    // Amend core's bucket.go and force-push; rebase wiring onto it without touching its files.
+    core.headSha = sha('c2');
+    core.commits = [sha('c2')];
+    tree(sha('c2'), { 'pkg/bucket.go': 'b2', 'config/secrets/redis.yaml': 'r1' });
+    wiring.headSha = sha('w2');
+    wiring.commits = [sha('w2')];
+    tree(sha('w2'), { 'services/checkout/handler.go': 'h1' });
+    await refresh(github, [101], OPTIONS);
+
+    expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
+    expect(core.body).toContain('changed since ravi approved at c100000 (before a force-push)');
+    expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
+  });
+
+  it('a merged pull request keeps its place, and the next one is up', async () => {
+    const { core, wiring } = stackOfThree();
+    for (const [pull, user, commit] of [
+      [core, 'ravi', sha('c1')],
+      [core, 'sam', sha('c1')],
+      [core, 'noor', sha('c1')],
+    ] as const)
+      pull.reviews.push({ user, state: 'APPROVED', commitId: commit, submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [101], OPTIONS);
+    expect(core.body).toContain('ready to merge');
+
+    core.state = 'closed';
+    core.isMerged = true;
+    wiring.baseRef = 'main';
+    await refresh(github, [102], OPTIONS);
+    expect(readState(wiring.body)?.stack).toEqual([101, 102, 103]);
+    expect(wiring.body).toContain('[1st (#101)](https://github.com/acme/shop/pull/101 "Token bucket core") · merged');
+    expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
+  });
+});
+
+describe('which events refresh what', () => {
+  it.each([
+    ['pull_request', { action: 'opened', pull_request: { number: 5 } }, '', [5]],
+    ['pull_request', { action: 'edited', pull_request: { number: 5 } }, '', null],
+    ['pull_request', { action: 'edited', changes: { base: { ref: { from: 'x' } } }, pull_request: { number: 5 } }, '', [5]],
+    ['pull_request', { action: 'closed', pull_request: { number: 5 } }, '', null],
+    ['pull_request_review', { action: 'submitted', pull_request: { number: 6 } }, '', [6]],
+    ['pull_request_review_thread', { action: 'resolved', pull_request: { number: 7 } }, '', [7]],
+    ['workflow_dispatch', {}, '', 'all'],
+    ['workflow_dispatch', {}, '12, 13', [12, 13]],
+    ['workflow_dispatch', {}, 'all', 'all'],
+    ['workflow_dispatch', {}, 'twelve', null],
+    ['push', {}, '', null],
+  ] as const)('%s %o with pr=%s', (event, payload, prInput, expected) => {
+    expect(targetsFor(event, payload as never, prInput)).toEqual(expected as never);
+  });
+});

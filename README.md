@@ -1,0 +1,101 @@
+# turfwar
+
+A GitHub Action that keeps a **code-owner review map** in each pull request's description:
+
+- which files each owner group has to review, and where each group stands: approved, partly
+  approved (fewer approvals than required), stale (its files changed since the approval), or
+  needs review;
+- per file: whether it changed since the group's approval (relative to `HEAD`, e.g. `HEAD~1`),
+  and how many review threads on it are unresolved;
+- for a **stack** of pull requests: an owner × pull request grid, and which pull request is next
+  to land and what blocks it. An approval survives a restack when the owner's files are
+  byte-identical after it;
+- a `needs:<team>` label per group that still owes a review, so a search like
+  `is:open label:needs:payments` is a team's queue;
+- a short comment whenever a group's status changes.
+
+It is advisory: merging is still gated by CODEOWNERS and branch protection. A failure is a warning,
+never a failed check.
+
+## Use
+
+```yaml
+# .github/workflows/turfwar.yml
+name: turfwar
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+  pull_request_review_thread:
+    types: [resolved, unresolved]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request numbers, or "all"
+        default: all
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+concurrency:
+  group: turfwar-${{ github.event.pull_request.number || inputs.pr || 'all' }}
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: <owner>/turfwar@v0
+        with:
+          pr: ${{ inputs.pr }}
+```
+
+### Inputs
+
+| input | default | |
+| --- | --- | --- |
+| `token` | `github.token` | Reads the pull request, writes its description, labels and comments. Reading team members needs a token that can read the organization's teams. |
+| `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
+| `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request. |
+| `dry-run` | `false` | Write the maps to the job summary only. |
+
+### Config
+
+```yaml
+# .github/turfwar.yml — every key is optional
+labels: teams          # teams | all | none
+label_prefix: "needs:"
+notes: true            # comment when a group's status changes
+teams:                 # members, for tokens that cannot read the org's teams
+  "@acme/security": [sam, noor]
+require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
+  "@acme/security": 2
+glyphs:                # emoji, or image URLs (shown 16px high)
+  approved: 🟢
+  partly_approved: 🟡
+  stale: 🟠
+  needs_review: ⚪
+slice_link: "https://review.example.com/{owner}/{repo}/pull/{number}?owners={owners}"
+```
+
+### How it decides
+
+- **Owner groups** are the owner lists of CODEOWNERS rules (read from the base branch, last
+  matching rule wins). Any one owner in a group can approve its files.
+- **Eligible approvals**: the reviewer is a listed user, a member of a listed team (team API, then
+  `teams:` in the config), or GitHub reports the review as made on behalf of the team.
+- **Stale**: a file's blob at the approved commit differs from its blob at `HEAD`. Rebases and
+  restacks that leave a file alone keep the approval; an amend that touches it does not.
+- **Stacks** are pull requests chained base-to-head. Merged ones are remembered in the map's
+  hidden state and keep their position.
+- Reviewers are named without `@`, so updating the description notifies nobody. The description is
+  rewritten only when the map changed in more than its timestamp.
+
+## Develop
+
+```sh
+bun install
+bun run test        # unit and in-memory GitHub tests
+bun run typecheck
+bun run build       # dist/index.mjs, committed: the action runs it
+bun run e2e         # live run against a sandbox repository; see e2e/README.md
+```
