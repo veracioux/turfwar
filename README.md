@@ -36,9 +36,9 @@ never a failed check.
 name: turfwar
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    types: [opened, reopened, synchronize, edited]
   pull_request_review:
-    types: [submitted, dismissed, edited]
+    types: [submitted, dismissed]
   workflow_dispatch:
     inputs:
       pr:
@@ -47,10 +47,12 @@ on:
 permissions:
   contents: read
   pull-requests: write
-concurrency:
-  group: turfwar-${{ github.event.pull_request.number || inputs.pr || 'all' }}
 jobs:
   map:
+    # An edit matters only when it moves the pull request to a new base (the one below it merged).
+    if: github.event.action != 'edited' || github.event.changes.base
+    concurrency:
+      group: turfwar-${{ github.event.pull_request.number || inputs.pr || 'all' }}
     runs-on: ubuntu-latest
     steps:
       - uses: veracioux/turfwar@v0
