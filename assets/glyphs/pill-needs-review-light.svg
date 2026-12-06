@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="20" viewBox="0 0 114 20" role="img" aria-label="Needs review">
+<rect x="0.5" y="0.5" width="113" height="19" rx="9.5" fill="#f6f8fa" stroke="#d1d9e0"/>
+<g transform="translate(7 3) scale(0.5833)"><g fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/></g></g>
+<text x="26" y="14.2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#59636e" textLength="79" lengthAdjust="spacing">Needs review</text>
+</svg>

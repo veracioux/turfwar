@@ -3,7 +3,7 @@
  * the map for every open pull request in that stack, and write what changed.
  */
 import { CODEOWNERS_PATHS, type CodeownersFile, codeownerKey, ownersOf, parseCodeowners } from './codeowners.js';
-import { type Config, parseConfig, requiredApprovals } from './config.js';
+import { type Config, defaultConfig, parseConfig, requiredApprovals } from './config.js';
 import type { GitHub, OpenPull, PullInfo } from './github.js';
 import {
   type GroupStatus,
@@ -32,6 +32,8 @@ export interface RunOptions {
   dryRun: boolean;
   now: () => Date;
   log: Logger;
+  /** Where the action's own images are served from; null for emoji. */
+  assetBaseUrl?: string | null;
 }
 
 export interface Outcome {
@@ -139,7 +141,10 @@ class Caches {
     let config = this.configs.get(ref);
     if (!config) {
       config = (async () => {
-        const { config: parsed, warnings } = parseConfig(await this.github.getFileText(this.options.configPath, ref));
+        const { config: parsed, warnings } = parseConfig(
+          await this.github.getFileText(this.options.configPath, ref),
+          defaultConfig(this.options.assetBaseUrl ?? null),
+        );
         for (const warning of warnings) this.options.log.warning(`${this.options.configPath}@${ref}: ${warning}`);
         return parsed;
       })();

@@ -120,50 +120,64 @@ function alsoChangedIn(path: string, model: PrModel, context: RenderContext): st
     .map((entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`);
 }
 
-function groupBlock(group: GroupView, model: PrModel, context: RenderContext): string {
-  const { config } = context;
-  const extras: string[] = [];
-  if (group.changesRequestedBy.length > 0) extras.push(`changes requested by ${group.changesRequestedBy.join(', ')}`);
-  const summary = [
-    `${glyph(config, group.kind)} <b>${KIND_LABEL[group.kind]}</b>`,
-    ownersCode(group),
-    escapeHtml(describeGroup(group)),
-    ...extras.map(escapeHtml),
-  ].join(' · ');
+/** Text for a Markdown table cell: one line, pipes escaped. */
+const tableCell = (text: string) => text.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
-  const lines = [`<details${group.kind === 'ok' ? '' : ' open'}>`, `<summary>${summary}</summary>`, ''];
-  for (const file of group.files) {
-    let line = `- [\`${file.path}\`](${fileUrl(context, model.number, file.path)}) +${file.additions} −${file.deletions}`;
-    if (file.changeSinceApproval) {
-      const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
-      line += ` · ${glyph(config, 'stale')} changed since ${by} approved at ${since}`;
-      if (stats) line += `: +${stats.additions} −${stats.deletions}`;
-      const diff = isInBranch
-        ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
-        : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
-      line += ` · [diff since approval](${diff})`;
+/** The status as the mockup's pill (light and dark pictures), or glyph and word without pictures. */
+export function statusPill(config: Config, kind: Kind): string {
+  const pill = config.pills[kind];
+  if (!pill) return `${glyph(config, kind)} <b>${KIND_LABEL[kind]}</b>`;
+  return `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(pill.dark)}"><img src="${escapeHtml(pill.light)}" alt="${KIND_LABEL[kind]}" height="20"></picture>`;
+}
+
+function fileLine(file: GroupView['files'][number], model: PrModel, context: RenderContext): string {
+  const { config } = context;
+  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14"> ` : '';
+  let line = `${icon}[\`${file.path}\`](${fileUrl(context, model.number, file.path)}) +${file.additions} −${file.deletions}`;
+  if (file.changeSinceApproval) {
+    const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
+    line += ` · ${glyph(config, 'stale')} changed since ${by} approved at ${since}`;
+    if (stats) line += `: +${stats.additions} −${stats.deletions}`;
+    const diff = isInBranch
+      ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
+      : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
+    line += ` · [diff since approval](${diff})`;
+  }
+  if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
+  const others = alsoChangedIn(file.path, model, context);
+  if (others.length > 0) line += ` · also changed in ${others.join(', ')}`;
+  return line;
+}
+
+/** One bordered row per owner group: status, owners, its files (expandable), and who reviews. */
+function groupsTable(model: PrModel, context: RenderContext): string {
+  const { config } = context;
+  const rows = ['| Status | Owner | Files | Review |', '| :-- | :-- | :-- | --: |'];
+  for (const group of model.groups) {
+    const additions = group.files.reduce((sum, file) => sum + file.additions, 0);
+    const deletions = group.files.reduce((sum, file) => sum + file.deletions, 0);
+    const count = group.files.length;
+    const files =
+      `<details${group.kind === 'ok' ? '' : ' open'}><summary>${count} file${count === 1 ? '' : 's'} · +${additions} −${deletions}</summary>` +
+      `${group.files.map((file) => fileLine(file, model, context)).join('<br>')}</details>`;
+    const review = [escapeHtml(describeGroup(group))];
+    if (group.changesRequestedBy.length > 0) review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
+    if (group.teamsWithUnknownMembers.length > 0)
+      review.push(
+        `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
+      );
+    if (config.sliceLink) {
+      const url = config.sliceLink
+        .replace(/\{owner\}/g, encodeURIComponent(context.owner))
+        .replace(/\{repo\}/g, encodeURIComponent(context.repo))
+        .replace(/\{number\}/g, String(model.number))
+        .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
+      review.push(`[${config.sliceLinkLabel}](${url})`);
     }
-    if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
-    const others = alsoChangedIn(file.path, model, context);
-    if (others.length > 0) line += ` · also changed in ${others.join(', ')}`;
-    lines.push(line);
+    const owners = group.owners.map((owner) => `**\`${owner}\`**`).join(' or ');
+    rows.push(`| ${tableCell(statusPill(config, group.kind))} | ${tableCell(owners)} | ${tableCell(files)} | ${tableCell(review.join('<br>'))} |`);
   }
-  if (group.teamsWithUnknownMembers.length > 0) {
-    lines.push(
-      '',
-      `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(', ')}: list them under \`teams:\` in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
-    );
-  }
-  if (config.sliceLink) {
-    const url = config.sliceLink
-      .replace(/\{owner\}/g, encodeURIComponent(context.owner))
-      .replace(/\{repo\}/g, encodeURIComponent(context.repo))
-      .replace(/\{number\}/g, String(model.number))
-      .replace(/\{owners\}/g, encodeURIComponent(group.owners.join(' ')));
-    lines.push('', `[${config.sliceLinkLabel}](${url})`);
-  }
-  lines.push('', '</details>');
-  return lines.join('\n');
+  return rows.join('\n');
 }
 
 function stackSection(model: PrModel, entries: readonly StackEntry[], context: RenderContext): string {
@@ -244,7 +258,7 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
     const heading = inStack && position >= 0 ? `This PR · ${ordinal(position + 1)} (#${model.number})` : 'This pull request';
     lines.push('', `#### ${heading}`, '');
   }
-  for (const group of model.groups) lines.push(groupBlock(group, model, context), '');
+  if (groupCount > 0) lines.push(groupsTable(model, context), '');
   if (model.unownedFiles.length > 0) {
     const shown = model.unownedFiles.slice(0, 10).map((file) => `\`${file.path}\``);
     const more = model.unownedFiles.length > 10 ? ` and ${model.unownedFiles.length - 10} more` : '';

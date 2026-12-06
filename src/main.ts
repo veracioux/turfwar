@@ -47,6 +47,14 @@ export function targetsFor(eventName: string, payload: EventPayload, prInput: st
   }
 }
 
+/** The action's own `assets/glyphs/`, when it runs as `uses: owner/repo@ref` from a public repository. */
+export function assetBaseUrl(env: Record<string, string | undefined>): string | null {
+  const repository = env.GITHUB_ACTION_REPOSITORY;
+  const ref = env.GITHUB_ACTION_REF;
+  if (!repository || !ref) return null;
+  return `https://raw.githubusercontent.com/${repository}/${ref}/assets/glyphs`;
+}
+
 async function main(): Promise<void> {
   const eventName = process.env.GITHUB_EVENT_NAME ?? '';
   const payload = (process.env.GITHUB_EVENT_PATH
@@ -69,6 +77,7 @@ async function main(): Promise<void> {
     dryRun: input('dry-run') === 'true',
     now: () => new Date(),
     log,
+    assetBaseUrl: assetBaseUrl(process.env),
   });
 
   const summary = outcomes.map((outcome) => {

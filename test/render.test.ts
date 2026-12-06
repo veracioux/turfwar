@@ -53,3 +53,19 @@ describe('glyph', () => {
     expect(glyph(config, 'stale')).toBe('<img src="https://example.com/stale.png" alt="Stale" height="16">');
   });
 });
+
+describe('images from the action repository', () => {
+  it('a published action points its pills, glyphs and file icon at its own assets', async () => {
+    const { assetBaseUrl } = await import('../src/main.js');
+    const { defaultConfig, parseConfig } = await import('../src/config.js');
+    const base = assetBaseUrl({ GITHUB_ACTION_REPOSITORY: 'acme/turfwar', GITHUB_ACTION_REF: 'v1' });
+    expect(base).toBe('https://raw.githubusercontent.com/acme/turfwar/v1/assets/glyphs');
+    expect(assetBaseUrl({ GITHUB_ACTION_REPOSITORY: '', GITHUB_ACTION_REF: '' })).toBeNull();
+    const config = parseConfig('notes: false\n', defaultConfig(base)).config;
+    expect(config.pills.stale).toEqual({ light: `${base}/pill-stale-light.svg`, dark: `${base}/pill-stale-dark.svg` });
+    expect(config.glyphs.ok).toBe(`${base}/approved.svg`);
+    expect(config.notes).toBe(false);
+    // A repository's own choice still wins.
+    expect(parseConfig('glyphs:\n  approved: ✅\n', defaultConfig(base)).config.glyphs.ok).toBe('✅');
+  });
+});

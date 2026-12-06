@@ -6,6 +6,12 @@ export type LabelMode = 'teams' | 'all' | 'none';
 /** What marks each status: an emoji, or the URL of an image (shown 16px high). */
 export type Glyphs = Record<Kind, string>;
 
+/** An image in two versions, picked by the reader's GitHub theme. */
+export interface ThemedImage {
+  light: string;
+  dark: string;
+}
+
 export interface Config {
   /** Which owner groups get a `needs:<name>` label while they owe a review. */
   labels: LabelMode;
@@ -23,9 +29,29 @@ export interface Config {
    */
   sliceLink: string | null;
   sliceLinkLabel: string;
+  /** Status pills as pictures; without them a status is its glyph and its name. */
+  pills: Partial<Record<Kind, ThemedImage>>;
+  /** A small image before each file name. */
+  fileIcon: string | null;
 }
 
 export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪' };
+
+/**
+ * Defaults, with the images served from where the action itself lives (`assets/glyphs/` at the
+ * action's ref) when it runs as a published action; emoji otherwise.
+ */
+export function defaultConfig(assetBaseUrl: string | null): Config {
+  if (!assetBaseUrl) return DEFAULT_CONFIG;
+  const image = (name: string) => `${assetBaseUrl}/${name}.svg`;
+  const pill = (name: string) => ({ light: image(`pill-${name}-light`), dark: image(`pill-${name}-dark`) });
+  return {
+    ...DEFAULT_CONFIG,
+    glyphs: { ok: image('approved'), part: image('partly-approved'), stale: image('stale'), wait: image('needs-review') },
+    pills: { ok: pill('approved'), part: pill('partly-approved'), stale: pill('stale'), wait: pill('needs-review') },
+    fileIcon: image('file'),
+  };
+}
 
 export const DEFAULT_CONFIG: Config = {
   labels: 'teams',
@@ -36,25 +62,30 @@ export const DEFAULT_CONFIG: Config = {
   glyphs: DEFAULT_GLYPHS,
   sliceLink: null,
   sliceLinkLabel: 'Review this slice ↗',
+  pills: {},
+  fileIcon: null,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Parse `.github/turfwar.yml`. Unknown or malformed keys fall back to defaults, with a warning. */
-export function parseConfig(text: string | null): { config: Config; warnings: string[] } {
+export function parseConfig(
+  text: string | null,
+  defaults: Config = DEFAULT_CONFIG,
+): { config: Config; warnings: string[] } {
   const warnings: string[] = [];
-  if (!text) return { config: DEFAULT_CONFIG, warnings };
+  if (!text) return { config: defaults, warnings };
   let parsedYaml: unknown;
   try {
     parsedYaml = parse(text);
   } catch (error) {
-    return { config: DEFAULT_CONFIG, warnings: [`config is not valid YAML: ${String(error)}`] };
+    return { config: defaults, warnings: [`config is not valid YAML: ${String(error)}`] };
   }
-  if (parsedYaml === null || parsedYaml === undefined) return { config: DEFAULT_CONFIG, warnings };
-  if (!isRecord(parsedYaml)) return { config: DEFAULT_CONFIG, warnings: ['config must be a mapping'] };
+  if (parsedYaml === null || parsedYaml === undefined) return { config: defaults, warnings };
+  if (!isRecord(parsedYaml)) return { config: defaults, warnings: ['config must be a mapping'] };
 
-  const config: Config = { ...DEFAULT_CONFIG, glyphs: { ...DEFAULT_GLYPHS } };
+  const config: Config = { ...defaults, glyphs: { ...defaults.glyphs }, pills: { ...defaults.pills }, teams: {}, require: {} };
   for (const [key, value] of Object.entries(parsedYaml)) {
     switch (key) {
       case 'labels':
@@ -106,6 +137,23 @@ export function parseConfig(text: string | null): { config: Config; warnings: st
       case 'slice_link':
         if (typeof value === 'string' && value) config.sliceLink = value;
         else warnings.push('slice_link must be a URL template');
+        break;
+      case 'pills':
+        if (!isRecord(value)) {
+          warnings.push('pills must map approved, partly_approved, stale and needs_review to an image URL or {light, dark}');
+          break;
+        }
+        for (const [name, image] of Object.entries(value)) {
+          const kind = GLYPH_NAMES[name];
+          if (kind && typeof image === 'string' && image) config.pills[kind] = { light: image, dark: image };
+          else if (kind && isRecord(image) && typeof image.light === 'string' && typeof image.dark === 'string')
+            config.pills[kind] = { light: image.light, dark: image.dark };
+          else warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(', ')}, with a URL or {light, dark}`);
+        }
+        break;
+      case 'file_icon':
+        if (typeof value === 'string' && value) config.fileIcon = value;
+        else warnings.push('file_icon must be an image URL');
         break;
       case 'slice_link_label':
         if (typeof value === 'string' && value) config.sliceLinkLabel = value;
