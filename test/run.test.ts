@@ -190,7 +190,7 @@ describe('one pull request', () => {
     expect(pull.body).toContain('<code>@sam</code> approved · 1 more from @noor');
     expect(pull.body).toContain('needs review from <code>@ravi</code> or <code>@mei</code>');
 
-    github.textByRef.get('main')!['.github/turfwar.yml'] = 'mention: false\n';
+    github.textByRef.get('main')!['.github/turfwar.yml'] = 'mention_lone_members: false\n';
     await refresh(github, [10], OPTIONS);
     expect(pull.body).toContain('needs review from <code>@luis</code>');
     expect(pull.body).not.toMatch(/(?<!<code>)@luis/);

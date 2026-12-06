@@ -32,7 +32,7 @@ export interface Config {
   /** Post a short comment when an owner group's approval goes stale: something GitHub does not show. */
   notes: boolean;
   /** Mention the one person who can still approve an owner group, when there is just one. */
-  mention: boolean;
+  mentionLoneMembers: boolean;
   /** Team members, lower-case team key to logins: for tokens that cannot read the org's teams. */
   teams: Record<string, string[]>;
   /** Approvals an owner needs, lower-case owner or group key to a count (default 1). */
@@ -75,7 +75,7 @@ export const DEFAULT_CONFIG: Config = {
   prDescription: { enabled: true, placement: 'bottom' },
   comment: { enabled: false, bump: false },
   notes: true,
-  mention: true,
+  mentionLoneMembers: true,
   teams: {},
   require: {},
   glyphs: DEFAULT_GLYPHS,
@@ -141,9 +141,9 @@ export function parseConfig(
         if (typeof value === 'string' && value) config.labelPrefix = value;
         else warnings.push('label_prefix must be a non-empty string');
         break;
-      case 'mention':
-        if (typeof value === 'boolean') config.mention = value;
-        else warnings.push('mention must be true or false');
+      case 'mention_lone_members':
+        if (typeof value === 'boolean') config.mentionLoneMembers = value;
+        else warnings.push('mention_lone_members must be true or false');
         break;
       case 'notes':
         if (typeof value === 'boolean') config.notes = value;

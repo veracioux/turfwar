@@ -7433,7 +7433,7 @@ var DEFAULT_CONFIG = {
   prDescription: { enabled: true, placement: "bottom" },
   comment: { enabled: false, bump: false },
   notes: true,
-  mention: true,
+  mentionLoneMembers: true,
   teams: {},
   require: {},
   glyphs: DEFAULT_GLYPHS,
@@ -7504,11 +7504,11 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
         else
           warnings.push("label_prefix must be a non-empty string");
         break;
-      case "mention":
+      case "mention_lone_members":
         if (typeof value === "boolean")
-          config.mention = value;
+          config.mentionLoneMembers = value;
         else
-          warnings.push("mention must be true or false");
+          warnings.push("mention_lone_members must be true or false");
         break;
       case "notes":
         if (typeof value === "boolean")
@@ -8372,7 +8372,7 @@ function groupsTable(model, context) {
     const status = [statusPill2(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
     const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;· ${lineCounts(additions, deletions)}`;
-    const facts = [describeGroup(group, { mention: config.mention, user: userHtml })];
+    const facts = [describeGroup(group, { mention: config.mentionLoneMembers, user: userHtml })];
     if (group.changesRequestedBy.length > 0)
       facts.push(`changes requested by ${group.changesRequestedBy.map(userHtml).join(", ")}`);
     const headline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
@@ -8427,7 +8427,7 @@ function renderMapImage(model, state, context, images) {
   if (model.groups.length > 0) {
     lines.push("", "<table>");
     for (const group of byAttention(model.groups)) {
-      const who = [describeGroup(group, { isSoleNamedApart: context.config.mention }), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(", ")}`] : []].filter(Boolean).join(" · ");
+      const who = [describeGroup(group, { isSoleNamedApart: context.config.mentionLoneMembers }), ...group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(", ")}`] : []].filter(Boolean).join(" · ");
       const files = group.files.map((file) => {
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
@@ -8442,7 +8442,7 @@ function renderMapImage(model, state, context, images) {
         return line;
       });
       const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
-      const sole = context.config.mention && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
+      const sole = context.config.mentionLoneMembers && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
       lines.push(`<tbody><tr><td><details${group.kind === "ok" ? "" : " open"}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join("<br>")}${unknownTeams}</details></td></tr></tbody>`);
     }
     lines.push("</table>");

@@ -279,7 +279,7 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
     // GitHub's math needs plain spaces around it: `&nbsp;$…$` stays source.
     const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;· ${lineCounts(additions, deletions)}`;
-    const facts = [describeGroup(group, { mention: config.mention, user: userHtml })];
+    const facts = [describeGroup(group, { mention: config.mentionLoneMembers, user: userHtml })];
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${group.changesRequestedBy.map(userHtml).join(', ')}`);
     const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
@@ -354,7 +354,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
   if (model.groups.length > 0) {
     lines.push('', '<table>');
     for (const group of byAttention(model.groups)) {
-      const who = [describeGroup(group, { isSoleNamedApart: context.config.mention }), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(', ')}`] : [])]
+      const who = [describeGroup(group, { isSoleNamedApart: context.config.mentionLoneMembers }), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.map(userText).join(', ')}`] : [])]
         .filter(Boolean)
         .join(' · ');
       const files = group.files.map((file) => {
@@ -376,7 +376,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
           : '';
       // A picture cannot mention anyone: the one person who can move the group on is named in text.
       // "Waiting on", not "only … can approve": others may have approved already.
-      const sole = context.config.mention && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
+      const sole = context.config.mentionLoneMembers && group.soleReviewer ? [`<sub>Waiting on @${escapeHtml(group.soleReviewer)}</sub>`] : [];
       lines.push(
         `<tbody><tr><td><details${group.kind === 'ok' ? '' : ' open'}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join('<br>')}${unknownTeams}</details></td></tr></tbody>`,
       );

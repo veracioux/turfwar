@@ -65,7 +65,7 @@ jobs:
 labels: teams          # teams | all | none
 label_prefix: "needs:"
 notes: true            # comment when an approval goes stale
-mention: true          # mention the one person who can still approve an owner group
+mention_lone_members: true  # mention the one person who can still approve an owner group
 pr_description:        # the map in the description
   enabled: true
   placement: bottom    # top | bottom
@@ -143,8 +143,8 @@ asked to review). The map notes which teams it could not read.
   shows it is written. The branch only grows; delete it to start over, at the cost of older maps'
   pictures.
 - People are written `@login` in code formatting, which GitHub never turns into a mention. Only
-  the one person left who can approve an owner group is mentioned (`mention: false` turns that
-  off). The map is rewritten only when it changed in more than its timestamp.
+  the one person left who can approve an owner group is mentioned (`mention_lone_members: false`
+  turns that off). The map is rewritten only when it changed in more than its timestamp.
 - Line counts are coloured with GitHub's math rendering (`$\color{…}$`); where math is not
   rendered, such as email notifications, its source shows instead.
 - In the description, the map sits between `<!-- turfwar:start -->` and `<!-- turfwar:end -->`; an
