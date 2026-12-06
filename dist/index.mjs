@@ -8140,7 +8140,7 @@ function pillDrawing(words, tone, iconKind) {
 }
 function footDrawing(input) {
   const { model } = input;
-  const words = "Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS";
+  const words = "Advisory only: merging is still gated by CODEOWNERS";
   const unowned = model.unownedFiles.length ? `No code owner: ${model.unownedFiles.slice(0, 6).map((file) => file.path).join(", ")}${model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : ""}` : null;
   const draw = (theme) => {
     const text = TEXT[theme];
@@ -8430,7 +8430,7 @@ function renderMap(model, state, context) {
     const more = model.unownedFiles.length > 10 ? ` and ${model.unownedFiles.length - 10} more` : "";
     lines.push(`<sub>No code owner: ${shown.join(", ")}${more}</sub>`, "");
   }
-  lines.push("<sub>Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS</sub>", `<!-- turfwar:state ${encodeState(state)} -->`, END_MARKER);
+  lines.push("<sub>Advisory only: merging is still gated by CODEOWNERS</sub>", `<!-- turfwar:state ${encodeState(state)} -->`, END_MARKER);
   return lines.join(`
 `);
 }

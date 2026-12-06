@@ -353,7 +353,7 @@ export function pillDrawing(words: string, tone: Tone, iconKind: IconKind): Draw
 /** The foot of the map: files no rule owns, and what the map is. */
 export function footDrawing(input: MapImageInput): Drawing {
   const { model } = input;
-  const words = 'Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS';
+  const words = 'Advisory only: merging is still gated by CODEOWNERS';
   const unowned = model.unownedFiles.length
     ? `No code owner: ${model.unownedFiles.slice(0, 6).map((file) => file.path).join(', ')}${model.unownedFiles.length > 6 ? ` and ${model.unownedFiles.length - 6} more` : ''}`
     : null;

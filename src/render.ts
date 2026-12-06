@@ -446,7 +446,7 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
     lines.push(`<sub>No code owner: ${shown.join(', ')}${more}</sub>`, '');
   }
   lines.push(
-    '<sub>Recomputed on every push, review and restack · advisory only, merging is still gated by CODEOWNERS</sub>',
+    '<sub>Advisory only: merging is still gated by CODEOWNERS</sub>',
     `<!-- turfwar:state ${encodeState(state)} -->`,
     END_MARKER,
   );
