@@ -19,4 +19,5 @@ jobs:
       - run: bun run test
       - run: bun run build
       - name: dist/ matches the source
-        run: git diff --exit-code -- dist || { echo "::error::dist/ is stale: run bun run build and commit it"; exit 1; }
+        run: |
+          git diff --exit-code -- dist || { echo "::error::dist/ is stale: run bun run build and commit it"; exit 1; }
