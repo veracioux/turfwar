@@ -24,6 +24,8 @@ import {
 export const START_MARKER = '<!-- turfwar:start -->';
 export const END_MARKER = '<!-- turfwar:end -->';
 export const NOTE_MARKER = '<!-- turfwar:note -->';
+/** Where turfwar lives: the caption under each map links to it. */
+export const PROJECT_URL = 'https://github.com/veracioux/turfwar';
 const BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
 const STATE_PATTERN = /<!-- turfwar:state (\{[\s\S]*?\}) -->/;
 const UPDATED_PATTERN = /last updated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/;
@@ -312,7 +314,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
     '',
     picture(footDrawing(input), wide),
     '',
-    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
+    `<sub>last updated ${formatTime(context.now)} by ${link(PROJECT_URL, 'turfwar')} · head \`${shortSha(model.headSha)}\`</sub>`,
     `<!-- turfwar:state ${encodeState(state)} -->`,
     END_MARKER,
   );
@@ -333,7 +335,7 @@ export function renderMap(model: PrModel, state: MapState, context: RenderContex
   const lines = [
     START_MARKER,
     '### Code-owner review map',
-    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
+    `<sub>last updated ${formatTime(context.now)} by ${link(PROJECT_URL, 'turfwar')} · head \`${shortSha(model.headSha)}\`</sub>`,
     '',
   ];
   const summary =

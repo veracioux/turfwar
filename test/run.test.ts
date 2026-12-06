@@ -74,6 +74,7 @@ describe('one pull request', () => {
     await refresh(github, [10], OPTIONS);
     expect(pull.body?.startsWith('Adds a token bucket.\n\nCloses #3.\n\n<!-- turfwar:start -->')).toBe(true);
     expect(pull.body).toContain('0 of 3 owner groups approved · 3 need review');
+    expect(pull.body).toContain('by <a href="https://github.com/veracioux/turfwar">turfwar</a> · head `a100000`');
     expect(pull.body).toContain('needs review from kim or luis');
     expect(pull.body).not.toContain('#### This');
     expect(pull.labels.sort()).toEqual(['needs:payments', 'needs:platform', 'needs:security']);
@@ -186,7 +187,7 @@ describe('with an image branch', () => {
     const drawnWords = [...files.values()].join('');
     for (const word of ['Code-owner review map', '@acme/payments', 'services/checkout/handler.go', '1 unresolved', 'Needs review'])
       expect(drawnWords).toContain(word);
-    expect(pull.body).toMatch(/last updated 2026-12-06 12:00 UTC by turfwar/);
+    expect(pull.body).toContain('last updated 2026-12-06 12:00 UTC by <a href="https://github.com/veracioux/turfwar">turfwar</a> · head');
     const order = github.writes.map((write) => write.kind);
     expect(order.indexOf('branch')).toBeLessThan(order.indexOf('body'));
     // The branch starts with no history of its own.

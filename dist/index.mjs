@@ -8122,6 +8122,7 @@ function footDrawing(input) {
 var START_MARKER = "<!-- turfwar:start -->";
 var END_MARKER = "<!-- turfwar:end -->";
 var NOTE_MARKER = "<!-- turfwar:note -->";
+var PROJECT_URL = "https://github.com/veracioux/turfwar";
 var BLOCK_PATTERN = /<!-- turfwar:start -->[\s\S]*?<!-- turfwar:end -->/;
 var STATE_PATTERN = /<!-- turfwar:state (\{[\s\S]*?\}) -->/;
 var UPDATED_PATTERN = /last updated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/;
@@ -8313,7 +8314,7 @@ function renderMapImage(model, state, context, images) {
     }
     lines.push("</table>");
   }
-  lines.push("", picture(footDrawing(input), wide), "", `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`, `<!-- turfwar:state ${encodeState(state)} -->`, END_MARKER);
+  lines.push("", picture(footDrawing(input), wide), "", `<sub>last updated ${formatTime(context.now)} by ${link(PROJECT_URL, "turfwar")} · head \`${shortSha(model.headSha)}\`</sub>`, `<!-- turfwar:state ${encodeState(state)} -->`, END_MARKER);
   return lines.join(`
 `);
 }
@@ -8334,7 +8335,7 @@ function renderMap(model, state, context) {
   const lines = [
     START_MARKER,
     "### Code-owner review map",
-    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
+    `<sub>last updated ${formatTime(context.now)} by ${link(PROJECT_URL, "turfwar")} · head \`${shortSha(model.headSha)}\`</sub>`,
     ""
   ];
   const summary = groupCount === 0 ? "No file in this pull request has a code owner." : `${glyph(config, LEVEL_KIND2[level])} ${parts.join(" · ")}`;
