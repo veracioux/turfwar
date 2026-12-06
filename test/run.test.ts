@@ -176,7 +176,8 @@ describe('with an image branch', () => {
     const linked = [...(pull.body ?? '').matchAll(/turfwar-images\/([0-9a-f]+\.svg)/g)].map((match) => match[1] as string);
     expect(linked).toHaveLength(2);
     for (const name of linked) expect(files.has(name)).toBe(true);
-    expect(pull.body).toContain(`<a href="https://github.com/acme/shop/pull/10/files"><picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
+    expect(pull.body).toContain(`\n<picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
+    expect(pull.body).not.toContain('/files"><picture>');
     expect(pull.body).toContain('alt="Code-owner review map. @acme/payments: needs review from kim or luis;');
     const light = files.get(linked[1] as string) as string;
     for (const word of ['Code-owner review map', '@acme/payments', 'services/checkout/handler.go', '1 unresolved', 'Needs review'])

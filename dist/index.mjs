@@ -8275,7 +8275,7 @@ function renderMapImage(model, state, context, images) {
   }
   return [
     START_MARKER,
-    `<a href="${pullUrl(context, model.number)}/files">${picture}</a>`,
+    picture,
     "",
     `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
     "",

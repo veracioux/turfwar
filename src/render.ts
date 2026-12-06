@@ -261,8 +261,8 @@ function encodeState(state: MapState): string {
 }
 
 /**
- * The map as one drawing, light and dark, linked to the Files tab; the caption with the time; and,
- * collapsed, every link the drawing cannot hold.
+ * The map as one drawing, light and dark; the caption with the time; and, collapsed, the links. A
+ * picture shown through `<img>` cannot hold a working link, so it links nowhere itself.
  */
 function renderMapImage(model: PrModel, state: MapState, context: RenderContext, images: ImageSink): string {
   const input = { model, stack: context.stack, describe: describeGroup };
@@ -291,7 +291,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
   }
   return [
     START_MARKER,
-    `<a href="${pullUrl(context, model.number)}/files">${picture}</a>`,
+    picture,
     '',
     `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
     '',

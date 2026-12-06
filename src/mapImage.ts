@@ -2,7 +2,8 @@
  * The whole map as one drawing, the way the design lays it out: title, the stack (next to land,
  * the owner × pull request grid, the legend), this pull request's owner groups with their files,
  * and the footer. Used when the action may publish images; GitHub's Markdown cannot style any of
- * this. Nothing in a picture is clickable: the links are written beside it.
+ * this. Browsers show an SVG loaded through `<img>` as a flat picture, links inside it included:
+ * the links are written beside it.
  *
  * Text runs are placed one after another at estimated widths and held to them with `textLength`: a
  * font a little off the estimate stretches or tightens a run instead of overlapping the next.
