@@ -7772,6 +7772,19 @@ function ordinal(position) {
   const suffix = ["th", "st", "nd", "rd"][position % 10] ?? "th";
   return `${position}${position % 10 > 3 ? "th" : suffix}`;
 }
+function gridMarks(entries) {
+  const marks = new Set;
+  const rows = stackRows(entries);
+  for (const entry of entries) {
+    if (entry.state === "merged")
+      marks.add("merged");
+    else
+      marks.add({ full: "everyGroup", part: "part", none: "wait" }[levelOf(entry.statuses)]);
+    for (const key of rows)
+      marks.add(entry.statuses[key]?.kind ?? "noFiles");
+  }
+  return marks;
+}
 function stackRows(entries) {
   const rows = [];
   for (const entry of entries)
@@ -8042,14 +8055,21 @@ function stackDrawing(input) {
     y += gridHeight + 10;
     const legend = [];
     const legendEntry = (drawing, words) => legend.push(iconPiece(drawing, 14, 12), textPiece(words, { size: 12, fill: text.muted }, 4));
-    legendEntry(statusIcon("ok", theme, true), "every group approved");
-    legendEntry(statusIcon("ok", theme, false), "approved");
-    legendEntry(statusIcon("part", theme, false), "partly approved");
-    legendEntry(statusIcon("stale", theme, false), "stale");
-    legendEntry(statusIcon("wait", theme, false), "needs review");
-    if (entries.some((entry) => entry.state === "merged"))
+    const marks = gridMarks(entries);
+    if (marks.has("everyGroup"))
+      legendEntry(statusIcon("ok", theme, true), "every group approved");
+    if (marks.has("ok"))
+      legendEntry(statusIcon("ok", theme, false), "approved");
+    if (marks.has("part"))
+      legendEntry(statusIcon("part", theme, false), "partly approved");
+    if (marks.has("stale"))
+      legendEntry(statusIcon("stale", theme, false), "stale");
+    if (marks.has("wait"))
+      legendEntry(statusIcon("wait", theme, false), "needs review");
+    if (marks.has("merged"))
       legendEntry(MERGE_ICON(palette.merged), "merged");
-    legend.push(textPiece("— no files for that owner", { size: 12, fill: text.muted }, 12));
+    if (marks.has("noFiles"))
+      legend.push(textPiece("— no files for that owner", { size: 12, fill: text.muted }, 12));
     const legendLine = flow(legend, 0, width, y, 22);
     parts.push(legendLine.svg);
     y = legendLine.bottom + 12;
@@ -8296,6 +8316,18 @@ function groupsTable(model, context) {
   return rows.join(`
 `);
 }
+function legendOf(marks, config) {
+  const entries = [
+    ["everyGroup", `${glyph(config, "ok")} every group approved`],
+    ["ok", `${glyph(config, "groupOk")} approved`],
+    ["part", `${glyph(config, "part")} partly approved`],
+    ["stale", `${glyph(config, "stale")} stale`],
+    ["wait", `${glyph(config, "wait")} needs review`],
+    ["merged", `${glyph(config, "merged")} merged`],
+    ["noFiles", "— no files for that owner"]
+  ];
+  return entries.filter(([mark]) => marks.has(mark)).map(([, words]) => words).join(" · ");
+}
 function stackSection(model, entries, context) {
   const { config } = context;
   const label = (entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
@@ -8318,7 +8350,7 @@ function stackSection(model, entries, context) {
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(" | ")} |`);
   }
-  lines.push("", `<sub>${glyph(config, "ok")} every group approved · ${glyph(config, "groupOk")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review${entries.some((entry) => entry.state === "merged") ? ` · ${glyph(config, "merged")} merged` : ""} · — no files for that owner</sub>`);
+  lines.push("", `<sub>${legendOf(gridMarks(entries), config)}</sub>`);
   return lines.join(`
 `);
 }

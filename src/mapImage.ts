@@ -25,7 +25,7 @@ import {
   textWidth,
 } from './drawing.js';
 import type { FileLabel } from './render.js';
-import { type GroupView, type Kind, type Level, type PrModel, type StackEntry, levelOf, ordinal, stackRows } from './model.js';
+import { type GroupView, type Kind, type Level, type PrModel, type StackEntry, gridMarks, levelOf, ordinal, stackRows } from './model.js';
 
 export const MAP_WIDTH = 760;
 
@@ -252,13 +252,15 @@ export function stackDrawing(input: MapImageInput): Drawing | null {
 
     const legend: Piece[] = [];
     const legendEntry = (drawing: string, words: string) => legend.push(iconPiece(drawing, 14, 12), textPiece(words, { size: 12, fill: text.muted }, 4));
-    legendEntry(statusIcon('ok', theme, true), 'every group approved');
-    legendEntry(statusIcon('ok', theme, false), 'approved');
-    legendEntry(statusIcon('part', theme, false), 'partly approved');
-    legendEntry(statusIcon('stale', theme, false), 'stale');
-    legendEntry(statusIcon('wait', theme, false), 'needs review');
-    if (entries.some((entry) => entry.state === 'merged')) legendEntry(MERGE_ICON(palette.merged), 'merged');
-    legend.push(textPiece('— no files for that owner', { size: 12, fill: text.muted }, 12));
+    // Only the marks the grid shows.
+    const marks = gridMarks(entries);
+    if (marks.has('everyGroup')) legendEntry(statusIcon('ok', theme, true), 'every group approved');
+    if (marks.has('ok')) legendEntry(statusIcon('ok', theme, false), 'approved');
+    if (marks.has('part')) legendEntry(statusIcon('part', theme, false), 'partly approved');
+    if (marks.has('stale')) legendEntry(statusIcon('stale', theme, false), 'stale');
+    if (marks.has('wait')) legendEntry(statusIcon('wait', theme, false), 'needs review');
+    if (marks.has('merged')) legendEntry(MERGE_ICON(palette.merged), 'merged');
+    if (marks.has('noFiles')) legend.push(textPiece('— no files for that owner', { size: 12, fill: text.muted }, 12));
     const legendLine = flow(legend, 0, width, y, 22);
     parts.push(legendLine.svg);
     y = legendLine.bottom + 12;

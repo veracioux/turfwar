@@ -10,6 +10,8 @@ import type { ImageSink } from './images.js';
 import { type PathLabel, fishSegment, fitPathLabel } from './pathLabel.js';
 import { type Drawing, MAP_WIDTH, fileDrawing, footDrawing, headDrawing, pillDrawing, rowDrawing, stackDrawing } from './mapImage.js';
 import {
+  type GridMark,
+  gridMarks,
   type GroupStatus,
   type GroupView,
   type Kind,
@@ -297,6 +299,20 @@ function groupsTable(model: PrModel, context: RenderContext): string {
   return rows.join('\n');
 }
 
+/** The grid's legend: only the marks it shows. */
+function legendOf(marks: ReadonlySet<GridMark>, config: Config): string {
+  const entries: [GridMark, string][] = [
+    ['everyGroup', `${glyph(config, 'ok')} every group approved`],
+    ['ok', `${glyph(config, 'groupOk')} approved`],
+    ['part', `${glyph(config, 'part')} partly approved`],
+    ['stale', `${glyph(config, 'stale')} stale`],
+    ['wait', `${glyph(config, 'wait')} needs review`],
+    ['merged', `${glyph(config, 'merged')} merged`],
+    ['noFiles', '— no files for that owner'],
+  ];
+  return entries.filter(([mark]) => marks.has(mark)).map(([, words]) => words).join(' · ');
+}
+
 function stackSection(model: PrModel, entries: readonly StackEntry[], context: RenderContext): string {
   const { config } = context;
   const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
@@ -321,7 +337,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   }
   lines.push(
     '',
-    `<sub>${glyph(config, 'ok')} every group approved · ${glyph(config, 'groupOk')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review${entries.some((entry) => entry.state === 'merged') ? ` · ${glyph(config, 'merged')} merged` : ''} · — no files for that owner</sub>`,
+    `<sub>${legendOf(gridMarks(entries), config)}</sub>`,
   );
   return lines.join('\n');
 }

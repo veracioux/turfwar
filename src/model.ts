@@ -292,6 +292,21 @@ export function ordinal(position: number): string {
   return `${position}${position % 10 > 3 ? 'th' : suffix}`;
 }
 
+/** A mark the stack grid can show: the legend lists only those it does. */
+export type GridMark = 'everyGroup' | Kind | 'merged' | 'noFiles';
+
+/** The marks a stack grid shows: its column heads (a pull request's level) and its cells (a group's status). */
+export function gridMarks(entries: readonly StackEntry[]): Set<GridMark> {
+  const marks = new Set<GridMark>();
+  const rows = stackRows(entries);
+  for (const entry of entries) {
+    if (entry.state === 'merged') marks.add('merged');
+    else marks.add({ full: 'everyGroup', part: 'part', none: 'wait' }[levelOf(entry.statuses)] as GridMark);
+    for (const key of rows) marks.add(entry.statuses[key]?.kind ?? 'noFiles');
+  }
+  return marks;
+}
+
 /** The grid's rows: every owner group in the stack, in the order they first appear bottom to top. */
 export function stackRows(entries: readonly StackEntry[]): string[] {
   const rows: string[] = [];

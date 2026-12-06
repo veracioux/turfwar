@@ -413,6 +413,13 @@ describe('a stack', () => {
     expect(note?.kind === 'comment' && note.body).toContain(`<!-- turfwar:note ${sha('c2')} @acme/platform -->`);
   });
 
+  it('lists in the legend only the marks the grid shows', async () => {
+    const { wiring } = stackOfThree();
+    await refresh(github, [102], OPTIONS);
+    // Nothing approved yet, nothing merged: needs review, and owners with no files in a column.
+    expect(wiring.body).toContain('<sub>⚪ needs review · — no files for that owner</sub>');
+  });
+
   it('a merged pull request keeps its place in the grid', async () => {
     const { core, wiring } = stackOfThree();
     for (const [pull, user, commit] of [
