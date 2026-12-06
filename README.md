@@ -1,21 +1,35 @@
 # turfwar
 
-A GitHub Action that keeps a **code-owner review map** in each pull request's description (or a
-comment, or both):
+A GitHub Action that shows, on every pull request, which code owners still have to review what,
+and whose approval a later push made stale.
 
-- which files each owner group has to review, and where each group stands: approved, stale (its
-  files changed since the approval), or needs review;
-- per file: whether it changed since the group's approval (relative to `HEAD`, e.g. `HEAD~1`),
-  and how many review threads on it are unresolved;
-- for a **stack** of pull requests: a grid of owner groups × pull requests showing where each
-  group stands in each one; merged pull requests keep their column. An approval survives a
-  restack when the owner's files are byte-identical after it;
-- a short comment when an approval goes stale.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/map-dark.png">
+  <img alt="A code-owner review map: a stack grid of owner groups by pull request, then each owner group of this pull request with its status, files, line counts, changes since its approval and unresolved threads." src="docs/map-light.png">
+</picture>
 
-It is advisory: merging is still gated by CODEOWNERS and branch protection. A failure is a warning,
+<details>
+<summary>The same map without <code>image-branch</code>: plain Markdown</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/map-markdown-dark.png">
+  <img alt="The same map in plain Markdown: a table for the stack grid, one row per owner group with its files folded underneath." src="docs/map-markdown-light.png">
+</picture>
+</details>
+
+## What it shows
+
+- **Each owner group** from CODEOWNERS, its files, and its status: approved, stale or needs review.
+- **Per file:** what changed since the approval (linked to that diff) and unresolved threads.
+- **A stack** of pull requests: owner groups × pull requests. Merged ones keep their column.
+- **Who to wait on:** when one person is left who can approve, they are @mentioned. Everyone else is
+  written `@login` in code, which notifies nobody.
+- **A comment when an approval goes stale.** GitHub's timeline already shows the rest.
+
+Advisory only: CODEOWNERS and branch protection still decide merging. A failure is a warning,
 never a failed check.
 
-## Use
+## Setup
 
 ```yaml
 # .github/workflows/turfwar.yml
@@ -44,42 +58,43 @@ jobs:
           pr: ${{ inputs.pr }}
 ```
 
+For the drawn map in the first screenshot, add `image-branch: turfwar-images` and
+`contents: write`.
+
 ### Inputs
 
 | input | default | |
 | --- | --- | --- |
-| `token` | `github.token` | Reads the pull request, writes its description and comments. To know who is in a team, it also needs to read the organization's teams: see [Team members](#team-members). |
+| `token` | `github.token` | Reads the pull request, writes the map and comments. To name team members it must read the organization's teams: see [Team members](#team-members). |
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
-| `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request, or every open one for `workflow_dispatch` and `schedule`. |
+| `pr` | | Pull request numbers (comma-separated) or `all`. Empty: the event's pull request; every open one for `workflow_dispatch` and `schedule`. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
-| `image-branch` | | Draw the map as pictures (status pills, colours, a drawn stack grid) instead of plain Markdown, and store them on this branch of the repository. Owner groups still fold and file lines still link to their diffs. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
+| `image-branch` | | Draw the map as pictures and store them on this branch. Needs `contents: write`. Falls back to Markdown if the branch can't be written. |
 
 ### Config
 
 ```yaml
-# .github/turfwar.yml — every key is optional
-notes: true            # comment when an approval goes stale
-mention_lone_members: true  # mention the one person who can still approve an owner group
-pr_description:        # the map in the description
+# .github/turfwar.yml: every key is optional
+notes: true                 # comment when an approval goes stale
+mention_lone_members: true  # @mention the one person left who can approve
+pr_description:
   enabled: true
-  placement: bottom    # top | bottom
-comment:               # the map in a comment of its own (both may be on)
+  placement: bottom         # top | bottom
+comment:                    # the map in a comment of its own; may be on with pr_description
   enabled: false
-  bump: false          # repost a changed map so it stays the latest comment (notifies watchers)
-teams:                 # team members, when the token cannot read them: see Team members below
+  bump: false               # repost a changed map so it stays the latest comment (notifies watchers)
+teams:                      # team members, if the token can't read them
   "@acme/security": [sam, noor]
 ```
 
 ### Team members
 
-CODEOWNERS names teams (`@acme/security`), not the people in them. To say who can review
-("needs review from `@sam` or `@noor`"), to mention the one person left who can approve, and to
-count an approval from a member who was not asked through the team, turfwar has to know each
-team's members. The default `GITHUB_TOKEN` cannot read an organization's teams, so:
+CODEOWNERS names teams, not people. Without the members, turfwar can't name who can review,
+mention the one left, or count an approval from a member the team wasn't asked through. The default
+`GITHUB_TOKEN` can't read an organization's teams.
 
-- **Recommended: a GitHub App token.** Create a GitHub App with *Organization → Members: read*,
-  *Repository → Pull requests: write, Contents: read* (*write* with `image-branch`),
-  install it on the repository, and pass its token:
+- **Recommended:** a GitHub App with *Organization → Members: read* and *Repository → Pull requests:
+  write, Contents: read* (*write* with `image-branch`):
 
   ```yaml
       steps:
@@ -93,38 +108,27 @@ team's members. The default `GITHUB_TOKEN` cannot read an organization's teams, 
             token: ${{ steps.app.outputs.token }}
   ```
 
-  The map and comments are then written by the app's bot instead of `github-actions[bot]`.
-- **Fallback: list them under `teams:`** in the config. It works with the default token but has to
-  be kept in step with the organization by hand. When the token can read a team, the organization
-  wins over the config.
+  The app's bot then writes the map instead of `github-actions[bot]`.
+- **Fallback:** list members under `teams:`. Works with the default token; you keep it current. When
+  the token can read a team, the organization wins.
 
-Without either, groups owned by a team say only "needs review", nobody is mentioned, and an
-approval counts when GitHub records it as made for the team (the usual case when the team was
-asked to review). The map notes which teams it could not read.
+## How it decides
 
-### How it decides
-
-- **Owner groups** are the owner lists of CODEOWNERS rules (read from the base branch, last
-  matching rule wins). Any one owner in a group can approve its files.
-- **Eligible approvals**: the reviewer is a listed user, a member of a listed team (team API, then
-  `teams:` in the config), or GitHub reports the review as made on behalf of the team.
-- **Stale**: a file's blob at the approved commit differs from its blob at `HEAD`. Rebases and
-  restacks that leave a file alone keep the approval; an amend that touches it does not.
-- **Stacks** are pull requests chained base-to-head. Merged ones are remembered in the map's
-  hidden state and keep their position.
-- Resolving or reopening a review thread is no workflow event: thread counts catch up on the next
-  push or review, or a `workflow_dispatch` run.
-- With `image-branch`, each picture is stored once, named by its content, before the map that
-  shows it is written. The branch only grows; delete it to start over, at the cost of older maps'
-  pictures.
-- People are written `@login` in code formatting, which GitHub never turns into a mention. Only
-  the one person left who can approve an owner group is mentioned (`mention_lone_members: false`
-  turns that off). The map is rewritten only when it changed in more than its timestamp.
-- Line counts are coloured with GitHub's math rendering (`$\color{…}$`); where math is not
-  rendered, such as email notifications, its source shows instead.
-- In the description, the map sits between `<!-- turfwar:start -->` and `<!-- turfwar:end -->`; an
-  update replaces only what is between them. A map the author moved into the middle of their text
-  stays there.
+- **Owner group:** the owners of one CODEOWNERS rule (base branch, last match wins). One approval
+  from any of them covers its files.
+- **Approval counts** when the reviewer is a listed user, a team member, or GitHub records the review
+  as made for the team.
+- **Stale:** a file differs from what was approved (compared by content). Rebases and restacks that
+  leave a file alone keep the approval.
+- **Stack:** pull requests chained base-to-head. The map remembers merged ones.
+- **Refresh:** on every push and review. Resolving a thread triggers no workflow, so thread counts
+  catch up on the next push, review or `workflow_dispatch`.
+- **Description:** the map sits between `<!-- turfwar:start -->` and `<!-- turfwar:end -->`; only
+  that part is rewritten, and only when the map changed.
+- **`image-branch`:** each picture is stored once, named by its content. The branch only grows;
+  deleting it removes older maps' pictures.
+- **Line counts** are coloured with GitHub's math (`$\color{…}$`). Email notifications show the
+  source.
 
 ## Develop
 
