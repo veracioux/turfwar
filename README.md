@@ -8,12 +8,12 @@ comment, or both):
   needs review;
 - per file: whether it changed since the group's approval (relative to `HEAD`, e.g. `HEAD~1`),
   and how many review threads on it are unresolved;
-- for a **stack** of pull requests: an owner × pull request grid, and which pull request is next
-  to land and what blocks it. An approval survives a restack when the owner's files are
-  byte-identical after it;
+- for a **stack** of pull requests: a grid of owner groups × pull requests showing where each
+  group stands in each one; merged pull requests keep their column. An approval survives a
+  restack when the owner's files are byte-identical after it;
 - a `needs:<team>` label per group that still owes a review, so a search like
   `is:open label:needs:payments` is a team's queue;
-- a short comment when an approval goes stale (GitHub's timeline already shows approvals).
+- a short comment when an approval goes stale.
 
 It is advisory: merging is still gated by CODEOWNERS and branch protection. A failure is a warning,
 never a failed check.
@@ -43,7 +43,7 @@ jobs:
   map:
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/turfwar@v0
+      - uses: veracioux/turfwar@v0
         with:
           pr: ${{ inputs.pr }}
 ```
@@ -54,9 +54,9 @@ jobs:
 | --- | --- | --- |
 | `token` | `github.token` | Reads the pull request, writes its description, labels and comments. Reading team members needs a token that can read the organization's teams. |
 | `config` | `.github/turfwar.yml` | Read from the pull request's base branch. |
-| `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request. |
+| `pr` | | Numbers (comma-separated) or `all`. Empty: the event's pull request, or every open one for `workflow_dispatch` and `schedule`. |
 | `dry-run` | `false` | Write the maps to the job summary only. |
-| `image-branch` | | Draw the map as pictures, the way the design does, and publish them to this branch. Cut where it is clicked: owner groups fold, file lines link to their diffs. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
+| `image-branch` | | Draw the map as pictures (status pills, colours, a drawn stack grid) instead of plain Markdown, and store them on this branch of the repository. Owner groups still fold and file lines still link to their diffs. Needs `contents: write`; falls back to Markdown if the branch cannot be written. |
 
 ### Config
 
@@ -83,7 +83,14 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   stale: 🟠
   needs_review: ⚪
   merged: 🟣          # a merged pull request in a stack
+pills:                 # status pills: an image URL, or {light, dark} URLs
+  stale: { light: "https://example.com/stale-light.svg", dark: "https://example.com/stale-dark.svg" }
+file_icon: "https://example.com/file.svg"   # a small image before each file name
 ```
+
+The glyphs, pills and file icon default to images in this repository's `assets/glyphs`, at the
+version your workflow uses. Without them (for example, a private copy of the action that readers
+cannot load images from) set your own, or emoji.
 
 ### How it decides
 
@@ -97,12 +104,14 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   hidden state and keep their position.
 - Resolving or reopening a review thread is no workflow event: thread counts catch up on the next
   push or review, or a `workflow_dispatch` run.
-- With `image-branch`, the images are named by content hash and committed to that branch through
-  Git's data API (no checkout), before the description that links them is written. The branch
-  only grows; delete it to start over, at the cost of older descriptions' images.
-- Reviewers are named without `@`, except the one person left who can approve an owner group
-  (`mention: false` turns that off). The map is rewritten only when it changed in more than its
-  timestamp.
+- With `image-branch`, each picture is stored once, named by its content, before the map that
+  shows it is written. The branch only grows; delete it to start over, at the cost of older maps'
+  pictures.
+- People are written `@login` in code formatting, which GitHub never turns into a mention. Only
+  the one person left who can approve an owner group is mentioned (`mention: false` turns that
+  off). The map is rewritten only when it changed in more than its timestamp.
+- Line counts are coloured with GitHub's math rendering (`$\color{…}$`); where math is not
+  rendered, such as email notifications, its source shows instead.
 - In the description, the map sits between `<!-- turfwar:start -->` and `<!-- turfwar:end -->`; an
   update replaces only what is between them. A map the author moved into the middle of their text
   stays there.

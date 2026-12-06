@@ -4,13 +4,13 @@
 through the stack scenario and checks the maps, labels and notes turfwar writes:
 
 1. a stack of three opens: every map lists it, owners need review, labels per owner;
-2. an approval: the group turns green, its label goes, a note is posted, a team needing two
+2. an approval: the group turns green, its label goes, no comment is posted, a team needing two
    approvals shows 1 of 2;
 3. a second pull request approved;
-4. the bottom one amended and the rest restacked: the amended file goes stale, approvals on
-   untouched files carry over;
+4. the bottom one amended and the rest restacked: the amended file goes stale and gets one
+   comment, approvals on untouched files carry over;
 5. a refresh with nothing new writes nothing;
-6. approval again, and a config change to one required approval: ready to merge;
+6. approval again, and a config change to one required approval: every group approved;
 7. the bottom one merges, GitHub retargets the next: it stays in the grid as merged.
 
 ```sh
