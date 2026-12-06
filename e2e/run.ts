@@ -174,6 +174,15 @@ function expectThat(name: string, condition: boolean, detail = ''): void {
 }
 
 const status = (state: MapState | null, key: string) => state?.statuses[key];
+
+/** Whether `text` follows the glyph for `kind`, as an emoji or as an image, optionally after `prefix`. */
+function glyphBefore(body: string | null | undefined, kind: 'ok' | 'part' | 'stale' | 'wait', text: string, prefix = ''): boolean {
+  const emoji = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪' }[kind];
+  const image = { ok: 'approved', part: 'partly-approved', stale: 'stale', wait: 'needs-review' }[kind];
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const glyph = `(?:${escape(emoji)}|<img src="[^"]*/${image}\\.svg"[^>]*>)`;
+  return new RegExp(`${escape(prefix)}${glyph} ${escape(text)}`).test(body ?? '');
+}
 const labels = (pull: Pull) => pull.labels.map((label) => label.name).sort();
 
 // ---------------------------------------------------------------------------------------------
@@ -189,6 +198,8 @@ async function main(): Promise<void> {
     await api('/user/repos', { method: 'POST', body: { name: REPO_NAME, private: true, description: 'turfwar e2e sandbox' } });
     console.log('Created the sandbox repository');
   }
+  // GitHub retargets a dependent pull request only when it deletes the merged branch itself.
+  await api(`/repos/${FULL}`, { method: 'PATCH', body: { delete_branch_on_merge: true } });
   await api(`/repos/${FULL}/actions/permissions/workflow`, {
     method: 'PUT',
     body: { default_workflow_permissions: 'read', can_approve_pull_request_reviews: true },
@@ -211,8 +222,26 @@ async function main(): Promise<void> {
     '.github/CODEOWNERS',
     ['*                  @' + USER, `/config/secrets/   ${TEAM}`, `/docs/             ${GHOST}`, ''].join('\n'),
   );
+  // A vendored action cannot point at its own images; TURFWAR_E2E_ASSETS stands in for the action's repository.
+  const assets = process.env.TURFWAR_E2E_ASSETS;
+  const images = assets
+    ? [
+        'glyphs:',
+        ...['approved', 'partly-approved', 'stale', 'needs-review'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
+        'pills:',
+        ...['approved', 'partly-approved', 'stale', 'needs-review'].flatMap((name) => [
+          `  ${name.replace('-', '_')}:`,
+          `    light: ${assets}/pill-${name}-light.svg`,
+          `    dark: ${assets}/pill-${name}-dark.svg`,
+        ]),
+        'carried_pill:',
+        `  light: ${assets}/pill-carried-light.svg`,
+        `  dark: ${assets}/pill-carried-dark.svg`,
+        `file_icon: ${assets}/file.svg`,
+      ]
+    : [];
   const config = (required: number) =>
-    ['labels: all', 'teams:', `  "${TEAM}": [${USER}]`, 'require:', `  "${TEAM}": ${required}`, ''].join('\n');
+    ['labels: all', 'teams:', `  "${TEAM}": [${USER}]`, 'require:', `  "${TEAM}": ${required}`, ...images, ''].join('\n');
   write('.github/turfwar.yml', config(2));
   write(
     '.github/workflows/turfwar.yml',
@@ -222,8 +251,6 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   pull_request_review:
     types: [submitted, dismissed, edited]
-  pull_request_review_thread:
-    types: [resolved, unresolved]
   workflow_dispatch:
     inputs:
       pr:
@@ -328,7 +355,7 @@ jobs:
     expectThat('every map lists the stack bottom first', [corePull, wiringPull, docsPull].every((pull) => JSON.stringify(readState(pull?.body ?? null)?.stack) === JSON.stringify([core, wiring, docs])));
     expectThat(`#${core}: @${USER} needs review`, status(coreState, `@${USER}`)?.kind === 'wait');
     expectThat(`#${core}: ${TEAM} needs review, 2 required`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 2);
-    expectThat(`#${core}: marked as the current column`, corePull?.body?.includes(`**▶ ⚪ [1st (#${core})]`) ?? false, corePull?.body ?? '');
+    expectThat(`#${core}: marked as the current column`, glyphBefore(corePull?.body, 'wait', `[1st (#${core})]`, '**▶ '), corePull?.body ?? '');
     expectThat(`#${wiring}: ${GHOST} owns the runbook`, status(readState(wiringPull?.body ?? null), GHOST)?.kind === 'wait');
     expectThat(`#${core}: labels for every owner that owes a review`, JSON.stringify(labels(corePull as Pull)) === JSON.stringify([`needs:${USER}`, 'needs:security']), JSON.stringify(labels(corePull as Pull)));
     expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);
@@ -346,7 +373,7 @@ jobs:
     expectThat(`#${core}: one change note`, notes.length === 1, String(notes.length));
     expectThat('the note names the change', notes[0]?.includes(`Approved · <code>@${USER}</code>`) ?? false, notes[0] ?? '');
     const wiringPull = await getPull(wiring);
-    expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, wiringPull.body?.includes(`🟡 [1st (#${core})]`) ?? false);
+    expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
   }
 
   console.log(`\n3. ${USER} approves #${wiring}`);
@@ -405,7 +432,6 @@ jobs:
 
   console.log(`\n7. #${core} lands; GitHub retargets #${wiring} to main`);
   await api(`/repos/${FULL}/pulls/${core}/merge`, { method: 'PUT', body: { merge_method: 'merge' } });
-  await api(`/repos/${FULL}/git/refs/heads/${branch('core')}`, { method: 'DELETE' });
   try {
     await until(`#${wiring} retargeted and refreshed`, async () => (await getPull(wiring)).body?.includes(`**Next to land:** [2nd (#${wiring})]`) ?? false, 3);
     expectThat('the retarget alone refreshed the stack', true);

@@ -27,8 +27,6 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   pull_request_review:
     types: [submitted, dismissed, edited]
-  pull_request_review_thread:
-    types: [resolved, unresolved]
   workflow_dispatch:
     inputs:
       pr:
@@ -87,6 +85,8 @@ slice_link: "https://review.example.com/{owner}/{repo}/pull/{number}?owners={own
   restacks that leave a file alone keep the approval; an amend that touches it does not.
 - **Stacks** are pull requests chained base-to-head. Merged ones are remembered in the map's
   hidden state and keep their position.
+- Resolving or reopening a review thread is no workflow event: thread counts catch up on the next
+  push or review, or a `workflow_dispatch` run.
 - Reviewers are named without `@`, so updating the description notifies nobody. The description is
   rewritten only when the map changed in more than its timestamp.
 

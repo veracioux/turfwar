@@ -155,6 +155,12 @@ export function parseConfig(
           else warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(', ')}, with a URL or {light, dark}`);
         }
         break;
+      case 'carried_pill':
+        if (typeof value === 'string' && value) config.carriedPill = { light: value, dark: value };
+        else if (isRecord(value) && typeof value.light === 'string' && typeof value.dark === 'string')
+          config.carriedPill = { light: value.light, dark: value.dark };
+        else warnings.push('carried_pill must be an image URL or {light, dark}');
+        break;
       case 'file_icon':
         if (typeof value === 'string' && value) config.fileIcon = value;
         else warnings.push('file_icon must be an image URL');
