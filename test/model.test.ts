@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { parseCodeowners } from '../src/codeowners.js';
 import {
+  type GroupStatus,
   type PrData,
   type Review,
   type Settings,
@@ -97,7 +98,7 @@ describe('owner groups', () => {
 });
 
 describe('group status', () => {
-  const cases: [string, Partial<PrData>, string, { kind: string; have: number; need: number }][] = [
+  const cases: [string, Partial<PrData>, string, GroupStatus][] = [
     ['no review', {}, '@acme/payments', { kind: 'wait', have: 0, need: 1 }],
     ['a member approves the head', { reviews: [review('kim', 'APPROVED', C3)] }, '@acme/payments', { kind: 'ok', have: 1, need: 1 }],
     ['a non-member approves', { reviews: [review('ravi', 'APPROVED', C3)] }, '@acme/payments', { kind: 'wait', have: 0, need: 1 }],
