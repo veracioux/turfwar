@@ -355,7 +355,7 @@ jobs:
     expectThat('every map lists the stack bottom first', [corePull, wiringPull, docsPull].every((pull) => JSON.stringify(readState(pull?.body ?? null)?.stack) === JSON.stringify([core, wiring, docs])));
     expectThat(`#${core}: @${USER} needs review`, status(coreState, `@${USER}`)?.kind === 'wait');
     expectThat(`#${core}: ${TEAM} needs review, 2 required`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 2);
-    expectThat(`#${core}: marked as the current column`, glyphBefore(corePull?.body, 'wait', `[1st (#${core})]`, '**▶ '), corePull?.body ?? '');
+    expectThat(`#${core}: marked as the current column`, (corePull?.body ?? '').includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") (this PR)`), corePull?.body ?? '');
     expectThat(`#${wiring}: ${GHOST} owns the runbook`, status(readState(wiringPull?.body ?? null), GHOST)?.kind === 'wait');
     expectThat(`#${core}: labels for every owner that owes a review`, JSON.stringify(labels(corePull as Pull)) === JSON.stringify([`needs:${USER}`, 'needs:security']), JSON.stringify(labels(corePull as Pull)));
     expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);

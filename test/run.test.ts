@@ -219,9 +219,10 @@ describe('a stack', () => {
       expect(pull.body).toContain('#### Stack');
       expect(readState(pull.body)?.stack).toEqual([101, 102, 103]);
     }
-    expect(core.body).toContain('**▶ ⚪ [1st (#101)]');
-    expect(wiring.body).toContain('**▶ ⚪ [2nd (#102)]');
-    expect(docs.body).toContain('**▶ ⚪ [3rd (#103)]');
+    expect(core.body).toContain('⚪ [1st (#101)](https://github.com/acme/shop/pull/101 "Token bucket core") (this PR) |');
+    expect(wiring.body).toContain('[2nd (#102)](https://github.com/acme/shop/pull/102 "Wire it into checkout") (this PR) |');
+    expect(docs.body).toContain('[3rd (#103)](https://github.com/acme/shop/pull/103 "Runbook") (this PR) |');
+    expect(core.body?.match(/\(this PR\)/g)).toHaveLength(1);
     expect(wiring.body).toContain('#### This PR · 2nd (#102)');
     expect(wiring.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+18 −6 · also changed in 3rd \(#103\)/);
     expect(docs.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+3 −1 · also changed in 2nd \(#102\)/);

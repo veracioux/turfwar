@@ -232,7 +232,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
 
   const header = entries.map((entry) => {
     const text = `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} ${link(entry)}${entry.state === 'merged' ? ' · merged' : ''}`;
-    return entry.number === model.number ? `**▶ ${text}**` : text;
+    return entry.number === model.number ? `${text} (this PR)` : text;
   });
   lines.push(`| Owner | ${header.join(' | ')} |`, `| --- |${' --- |'.repeat(entries.length)}`);
   for (const key of stackRows(entries)) {
