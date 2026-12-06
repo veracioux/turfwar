@@ -6956,6 +6956,30 @@ class GitHubError extends Error {
   }
 }
 var REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
+var MAX_REQUESTS_IN_FLIGHT = 6;
+
+class Slots {
+  free;
+  waiting = [];
+  constructor(count) {
+    this.free = count;
+  }
+  async run(work) {
+    if (this.free > 0)
+      this.free--;
+    else
+      await new Promise((resolve) => this.waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = this.waiting.shift();
+      if (next)
+        next();
+      else
+        this.free++;
+    }
+  }
+}
 
 class HttpGitHub {
   token;
@@ -6963,6 +6987,7 @@ class HttpGitHub {
   repo;
   apiUrl;
   graphqlUrl;
+  slots = new Slots(MAX_REQUESTS_IN_FLIGHT);
   constructor(token, owner, repo, apiUrl = "https://api.github.com", graphqlUrl = `${apiUrl}/graphql`) {
     this.token = token;
     this.owner = owner;
@@ -6970,7 +6995,10 @@ class HttpGitHub {
     this.apiUrl = apiUrl;
     this.graphqlUrl = graphqlUrl;
   }
-  async request(url, options = {}) {
+  request(url, options = {}) {
+    return this.slots.run(() => this.send(url, options));
+  }
+  async send(url, options) {
     const response = await fetch(url, {
       method: options.method ?? "GET",
       headers: {
@@ -8629,9 +8657,11 @@ class Caches {
   }
 }
 async function loadPrData(github, pull) {
-  const files = await github.listPullFiles(pull.number);
-  const commits = await github.listPullCommits(pull.number);
-  const { reviews, unresolvedByPath, firstUnresolvedUrlByPath } = await github.getReviewsAndThreads(pull.number);
+  const [files, commits, { reviews, unresolvedByPath, firstUnresolvedUrlByPath }] = await Promise.all([
+    github.listPullFiles(pull.number),
+    github.listPullCommits(pull.number),
+    github.getReviewsAndThreads(pull.number)
+  ]);
   const approvedShas = [
     ...new Set(standingReviews2(reviews).filter((review) => review.state === "APPROVED" && review.commitId !== pull.headSha).map((review) => review.commitId))
   ];
@@ -8640,11 +8670,11 @@ async function loadPrData(github, pull) {
     const paths = files.map((file) => file.path);
     const pairs = [pull.headSha, ...approvedShas].flatMap((sha) => paths.map((path) => ({ sha, path })));
     const blobs = await github.getBlobIds(pairs);
-    for (const sha of approvedShas) {
+    await Promise.all(approvedShas.map(async (sha) => {
       const changed = paths.filter((path) => blobs.get(`${sha}:${path}`) !== blobs.get(`${pull.headSha}:${path}`));
       const stats = changed.length > 0 && commits.includes(sha) ? await github.compareFiles(sha, pull.headSha) : null;
       changedSince[sha] = Object.fromEntries(changed.map((path) => [path, stats?.[path] ?? null]));
-    }
+    }));
   }
   return {
     number: pull.number,
@@ -8667,9 +8697,7 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
   }
   const chain = chainOf(trigger, open);
   const pulls = new Map([[trigger.number, trigger]]);
-  for (const member of chain)
-    if (!pulls.has(member))
-      pulls.set(member, await github.getPull(member));
+  await Promise.all(chain.filter((member) => !pulls.has(member)).map(async (member) => pulls.set(member, await github.getPull(member))));
   const comments = new Map;
   const commentsOf = (member) => {
     let listed = comments.get(member);
@@ -8680,41 +8708,40 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
   const mapCommentOf = async (member) => [...await commentsOf(member)].reverse().find((comment) => holdsMap(comment.body)) ?? null;
   const previousState = async (pull) => holdsMap(pull.body) ? readState(pull.body) : readState((await mapCommentOf(pull.number))?.body ?? null);
   const rememberedNumbers = [];
-  for (const member of chain) {
-    for (const earlier of (await previousState(pulls.get(member)))?.stack ?? [])
+  const earlierStates = await Promise.all(chain.map((member) => previousState(pulls.get(member))));
+  for (const state of earlierStates) {
+    for (const earlier of state?.stack ?? [])
       if (!chain.includes(earlier) && !rememberedNumbers.includes(earlier))
         rememberedNumbers.push(earlier);
   }
-  const mergedPulls = [];
-  for (const earlier of rememberedNumbers) {
-    const pull = await github.getPull(earlier);
-    if (pull.isMerged)
-      mergedPulls.push(pull);
-  }
+  const mergedPulls = (await Promise.all(rememberedNumbers.map((earlier) => github.getPull(earlier)))).filter((pull) => pull.isMerged);
   const stackNumbers = [...mergedPulls.map((pull) => pull.number), ...chain];
   const models = new Map;
-  for (const member of chain) {
+  const built = await Promise.all(chain.map(async (member) => {
     const pull = pulls.get(member);
-    const codeowners = await caches.codeownersAt(pull.baseRef);
+    const [codeowners, config, data, suffixCounts] = await Promise.all([
+      caches.codeownersAt(pull.baseRef),
+      caches.configAt(pull.baseRef),
+      loadPrData(github, pull),
+      caches.suffixCountsAt(pull.baseRef)
+    ]);
     if (!codeowners)
       options.log.warning(`#${member}: no CODEOWNERS on ${pull.baseRef}`);
-    const config = await caches.configAt(pull.baseRef);
-    const data = await loadPrData(github, pull);
     const teamKeys = new Set;
     for (const file of data.files)
       for (const owner of codeowners && ownersOf(codeowners, file.path)?.owners || [])
         if (owner.kind === "team")
           teamKeys.add(codeownerKey(owner).toLowerCase());
-    const members = new Map;
-    for (const key of teamKeys)
-      members.set(key, await caches.teamMembers(key) ?? config.teams[key] ?? null);
+    const members = new Map(await Promise.all([...teamKeys].map(async (key) => [key, await caches.teamMembers(key) ?? config.teams[key] ?? null])));
     const model = buildModel(data, codeowners, {
       required: () => 1,
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null
     });
-    const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
-    models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
-  }
+    const label = pathLabeler(data.files.map((file) => file.path), suffixCounts);
+    return [member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) }];
+  }));
+  for (const [member, value] of built)
+    models.set(member, value);
   const entries = [];
   for (const member of stackNumbers) {
     const built = models.get(member);

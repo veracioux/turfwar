@@ -167,9 +167,11 @@ class Caches {
 }
 
 async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
-  const files = await github.listPullFiles(pull.number);
-  const commits = await github.listPullCommits(pull.number);
-  const { reviews, unresolvedByPath, firstUnresolvedUrlByPath } = await github.getReviewsAndThreads(pull.number);
+  const [files, commits, { reviews, unresolvedByPath, firstUnresolvedUrlByPath }] = await Promise.all([
+    github.listPullFiles(pull.number),
+    github.listPullCommits(pull.number),
+    github.getReviewsAndThreads(pull.number),
+  ]);
 
   // Which files changed since each standing approval, by blob: a rebase that leaves a file alone
   // keeps its approval, an amend that touches it does not.
@@ -185,11 +187,13 @@ async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
     const paths = files.map((file) => file.path);
     const pairs = [pull.headSha, ...approvedShas].flatMap((sha) => paths.map((path) => ({ sha, path })));
     const blobs = await github.getBlobIds(pairs);
-    for (const sha of approvedShas) {
-      const changed = paths.filter((path) => blobs.get(`${sha}:${path}`) !== blobs.get(`${pull.headSha}:${path}`));
-      const stats = changed.length > 0 && commits.includes(sha) ? await github.compareFiles(sha, pull.headSha) : null;
-      changedSince[sha] = Object.fromEntries(changed.map((path) => [path, stats?.[path] ?? null]));
-    }
+    await Promise.all(
+      approvedShas.map(async (sha) => {
+        const changed = paths.filter((path) => blobs.get(`${sha}:${path}`) !== blobs.get(`${pull.headSha}:${path}`));
+        const stats = changed.length > 0 && commits.includes(sha) ? await github.compareFiles(sha, pull.headSha) : null;
+        changedSince[sha] = Object.fromEntries(changed.map((path) => [path, stats?.[path] ?? null]));
+      }),
+    );
   }
 
   return {
@@ -222,7 +226,8 @@ async function refreshStack(
 
   const chain = chainOf(trigger, open);
   const pulls = new Map<number, PullInfo>([[trigger.number, trigger]]);
-  for (const member of chain) if (!pulls.has(member)) pulls.set(member, await github.getPull(member));
+  // Reads go out together; the client keeps a few in flight at a time (MAX_REQUESTS_IN_FLIGHT).
+  await Promise.all(chain.filter((member) => !pulls.has(member)).map(async (member) => pulls.set(member, await github.getPull(member))));
 
   // A map lives in the description or in a comment of its own, whichever the config said when it
   // was written: read it from either.
@@ -238,40 +243,42 @@ async function refreshStack(
 
   // Merged pull requests drop out of the base-to-head chain; the maps remember them.
   const rememberedNumbers: number[] = [];
-  for (const member of chain) {
-    for (const earlier of (await previousState(pulls.get(member) as PullInfo))?.stack ?? [])
+  const earlierStates = await Promise.all(chain.map((member) => previousState(pulls.get(member) as PullInfo)));
+  for (const state of earlierStates) {
+    for (const earlier of state?.stack ?? [])
       if (!chain.includes(earlier) && !rememberedNumbers.includes(earlier)) rememberedNumbers.push(earlier);
   }
-  const mergedPulls: PullInfo[] = [];
-  for (const earlier of rememberedNumbers) {
-    const pull = await github.getPull(earlier);
-    if (pull.isMerged) mergedPulls.push(pull);
-  }
+  const mergedPulls = (await Promise.all(rememberedNumbers.map((earlier) => github.getPull(earlier)))).filter((pull) => pull.isMerged);
   const stackNumbers = [...mergedPulls.map((pull) => pull.number), ...chain];
 
   const models = new Map<number, { model: PrModel; config: Config; fitPath: FitPath }>();
-  for (const member of chain) {
+  const built = await Promise.all(chain.map(async (member) => {
     const pull = pulls.get(member) as PullInfo;
-    const codeowners = await caches.codeownersAt(pull.baseRef);
+    const [codeowners, config, data, suffixCounts] = await Promise.all([
+      caches.codeownersAt(pull.baseRef),
+      caches.configAt(pull.baseRef),
+      loadPrData(github, pull),
+      caches.suffixCountsAt(pull.baseRef),
+    ]);
     if (!codeowners) options.log.warning(`#${member}: no CODEOWNERS on ${pull.baseRef}`);
-    const config = await caches.configAt(pull.baseRef);
-    const data = await loadPrData(github, pull);
 
     const teamKeys = new Set<string>();
     for (const file of data.files)
       for (const owner of (codeowners && ownersOf(codeowners, file.path)?.owners) || [])
         if (owner.kind === 'team') teamKeys.add(codeownerKey(owner).toLowerCase());
-    const members = new Map<string, string[] | null>();
-    for (const key of teamKeys) members.set(key, (await caches.teamMembers(key)) ?? config.teams[key] ?? null);
+    const members = new Map<string, string[] | null>(
+      await Promise.all([...teamKeys].map(async (key) => [key, (await caches.teamMembers(key)) ?? config.teams[key] ?? null] as const)),
+    );
 
     const model = buildModel(data, codeowners, {
       // CODEOWNERS asks one approval of an owner group; turfwar asks no more.
       required: () => 1,
       membersOf: (teamKey) => members.get(teamKey) ?? config.teams[teamKey] ?? null,
     });
-    const label = pathLabeler(data.files.map((file) => file.path), await caches.suffixCountsAt(pull.baseRef));
-    models.set(member, { model, config, fitPath: (path) => fitFileLabel(label(path), FILE_LABEL_CHARS) });
-  }
+    const label = pathLabeler(data.files.map((file) => file.path), suffixCounts);
+    return [member, { model, config, fitPath: (path: string) => fitFileLabel(label(path), FILE_LABEL_CHARS) }] as const;
+  }));
+  for (const [member, value] of built) models.set(member, value);
 
   const entries: StackEntry[] = [];
   for (const member of stackNumbers) {

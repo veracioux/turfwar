@@ -85,8 +85,35 @@ interface RestOptions {
 
 const REVIEW_STATES = new Set<ReviewState>(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']);
 
+/** How many requests may be in flight at once: GitHub asks clients to keep concurrency low. */
+export const MAX_REQUESTS_IN_FLIGHT = 6;
+
+/** A counting semaphore: `run` waits for a free slot. */
+class Slots {
+  private free: number;
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(count: number) {
+    this.free = count;
+  }
+
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    if (this.free > 0) this.free--;
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.free++;
+    }
+  }
+}
+
 /** The real thing: REST and GraphQL over `fetch`, with the workflow's token. */
 export class HttpGitHub implements GitHub {
+  private readonly slots = new Slots(MAX_REQUESTS_IN_FLIGHT);
+
   constructor(
     private readonly token: string,
     private readonly owner: string,
@@ -95,7 +122,11 @@ export class HttpGitHub implements GitHub {
     private readonly graphqlUrl = `${apiUrl}/graphql`,
   ) {}
 
-  private async request(url: string, options: RestOptions = {}): Promise<Response> {
+  private request(url: string, options: RestOptions = {}): Promise<Response> {
+    return this.slots.run(() => this.send(url, options));
+  }
+
+  private async send(url: string, options: RestOptions): Promise<Response> {
     const response = await fetch(url, {
       method: options.method ?? 'GET',
       headers: {
