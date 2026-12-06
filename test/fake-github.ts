@@ -47,6 +47,7 @@ export class FakeGitHub implements GitHub {
   addPull(pull: Partial<FakePull> & Pick<FakePull, 'number' | 'headRef' | 'baseRef' | 'headSha'>): FakePull {
     const full: FakePull = {
       title: `PR ${pull.number}`,
+      author: 'pat',
       body: null,
       state: 'open',
       isMerged: false,

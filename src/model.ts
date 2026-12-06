@@ -35,6 +35,8 @@ export interface LineStats {
 export interface PrData {
   number: number;
   title: string;
+  /** Who opened the pull request: never a reviewer of it. */
+  author?: string | null;
   headSha: string;
   /** The pull request's commits, oldest first. */
   commits: readonly string[];
@@ -94,8 +96,17 @@ export interface GroupView {
   changesRequestedBy: readonly string[];
   /** Teams in this group whose members could not be read. */
   teamsWithUnknownMembers: readonly string[];
-  /** Logins that can approve for the group, as far as known: its listed users and known team members. */
+  /**
+   * Logins that can approve for the group, as far as known: its listed users and known team members,
+   * other than the pull request's author.
+   */
   reviewers: readonly string[];
+  /**
+   * The one person who can still move the group on, when there is exactly one: an owner who is a
+   * person, a team of one, a team of two with the author in it, or the last member left for a
+   * required approval. Null when the group is approved, or the people are more or not known.
+   */
+  soleReviewer: string | null;
   files: readonly FileView[];
 }
 
@@ -203,6 +214,21 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
           : null,
     }));
 
+    const author = data.author?.toLowerCase();
+    const reviewers = [
+      ...new Set(
+        owners.flatMap((owner) =>
+          owner.kind === 'user'
+            ? [owner.login]
+            : owner.kind === 'team'
+              ? [...(settings.membersOf(lower(codeownerKey(owner))) ?? [])]
+              : [],
+        ),
+      ),
+    ].filter((login) => login.toLowerCase() !== author);
+    const unknownTeams = owners
+      .filter((owner) => owner.kind === 'team' && settings.membersOf(lower(codeownerKey(owner))) === null)
+      .map(codeownerKey);
     views.push({
       key,
       owners: owners.map(codeownerKey),
@@ -219,25 +245,22 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
       changesRequestedBy: standing
         .filter((review) => review.state === 'CHANGES_REQUESTED' && eligible(review, owners, settings))
         .map((review) => review.user),
-      reviewers: [
-        ...new Set(
-          owners.flatMap((owner) =>
-            owner.kind === 'user'
-              ? [owner.login]
-              : owner.kind === 'team'
-                ? [...(settings.membersOf(lower(codeownerKey(owner))) ?? [])]
-                : [],
-          ),
-        ),
-      ],
-      teamsWithUnknownMembers: owners
-        .filter((owner) => owner.kind === 'team' && settings.membersOf(lower(codeownerKey(owner))) === null)
-        .map(codeownerKey),
+      reviewers,
+      soleReviewer: soleReviewerOf(kind, reviewers, fresh.map(({ review }) => review.user), unknownTeams.length > 0),
+      teamsWithUnknownMembers: unknownTeams,
       files: fileViews,
     });
   }
 
   return { number: data.number, title: data.title, headSha: data.headSha, groups: views, unownedFiles };
+}
+
+/** See {@link GroupView.soleReviewer}. */
+function soleReviewerOf(kind: Kind, reviewers: readonly string[], freshApprovers: readonly string[], isMembershipUnknown: boolean): string | null {
+  if (kind === 'ok' || isMembershipUnknown) return null;
+  const approved = new Set(freshApprovers.map((login) => login.toLowerCase()));
+  const left = reviewers.filter((login) => !approved.has(login.toLowerCase()));
+  return left.length === 1 ? (left[0] as string) : null;
 }
 
 export function statusesOf(model: PrModel): Record<string, GroupStatus> {

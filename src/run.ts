@@ -212,6 +212,7 @@ async function loadPrData(github: GitHub, pull: PullInfo): Promise<PrData> {
   return {
     number: pull.number,
     title: pull.title,
+    author: pull.author,
     headSha: pull.headSha,
     commits,
     files,

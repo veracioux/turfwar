@@ -13,6 +13,8 @@ export interface PullInfo {
   headRef: string;
   baseRef: string;
   labels: string[];
+  /** Who opened it; null for a deleted account. */
+  author: string | null;
 }
 
 export interface OpenPull {
@@ -147,6 +149,7 @@ export class HttpGitHub implements GitHub {
       head: { sha: string; ref: string };
       base: { ref: string };
       labels: { name: string }[];
+      user: { login: string } | null;
     }>(`/pulls/${number}`);
     return {
       number: pull.number,
@@ -158,6 +161,7 @@ export class HttpGitHub implements GitHub {
       headRef: pull.head.ref,
       baseRef: pull.base.ref,
       labels: pull.labels.map((label) => label.name),
+      author: pull.user?.login ?? null,
     };
   }
 

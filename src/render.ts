@@ -158,7 +158,14 @@ function listOf(names: readonly string[], conjunction: 'or' | 'and'): string {
   return `${names.slice(0, -1).join(', ')} ${conjunction} ${names[names.length - 1]}`;
 }
 
-export function describeGroup(group: GroupView): string {
+/**
+ * One line on where a group stands and who put it there. With `mention`, the one person who can
+ * still move the group on ({@link GroupView.soleReviewer}) is written `@login`: GitHub links it and
+ * tells them.
+ */
+export function describeGroup(group: GroupView, { mention = false }: { mention?: boolean } = {}): string {
+  const sole = group.soleReviewer;
+  const name = (login: string) => (mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${login}` : login);
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
   const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
@@ -176,17 +183,19 @@ export function describeGroup(group: GroupView): string {
     case 'part': {
       // `sam approved · 1 more from noor`: who is in, and how many more from whom.
       const more = `${group.need - group.have} more`;
-      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others)}` : `${more} needed`}`;
+      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
     }
     case 'stale': {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval) return 'approval is out of date';
-      return latestApproval.approvedAt.includes('force-push')
-        ? `${latestApproval.user} approved before a force-push`
-        : `${latestApproval.user} approved at ${latestApproval.approvedAt}`;
+      const approved = latestApproval.approvedAt.includes('force-push')
+        ? `${name(latestApproval.user)} approved before a force-push`
+        : `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
+      // The one who can approve again is someone else: name them too.
+      return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
     default:
-      return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : 'needs review';
+      return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers.map(name))}` : 'needs review';
   }
 }
 
@@ -208,16 +217,17 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
   const fitted = context.fitPath?.(file.path);
   const shown = fitted ? `${fitted.folders}${fitted.name}` : file.path;
   const tooltip = shown === file.path ? '' : ` title="${escapeHtml(file.path)}"`;
-  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> +${file.additions} −${file.deletions}`;
+  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> ${lineCounts(file.additions, file.deletions)}`;
   if (file.changeSinceApproval) {
-    const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
+    const { since, sha, isInBranch, stats } = file.changeSinceApproval;
     const diff = isInBranch
       ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
       : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
     const counts = stats ? `+${stats.additions} −${stats.deletions}` : null;
     // The change itself links to its diff: the line counts, or the word when a force-push left none.
     const changed = counts ? 'changed' : link(diff, 'changed');
-    line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+    // Who approved is in the group's headline; the file says only since when.
+    line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(since)}`;
     if (counts) line += `: ${link(diff, counts)}`;
   }
   if (file.unresolvedThreads > 0) {
@@ -232,6 +242,14 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
  * one line, its files below. One cell per row keeps GitHub from drawing lines between columns, and
  * one `<tbody>` per group keeps it from striping every second row.
  */
+/**
+ * `+N −M` in the diff's green and red. GitHub's Markdown keeps no colour but its math's: `\color`
+ * inside `$…$`. One colour for both themes, picked to read on either.
+ */
+export function lineCounts(additions: number, deletions: number, gap = ' '): string {
+  return `$\\color{#2da44e}{\\textsf{+${additions}}}$${gap}$\\color{#e5534b}{\\textsf{−${deletions}}}$`;
+}
+
 function groupsTable(model: PrModel, context: RenderContext): string {
   const { config } = context;
   const rows: string[] = ['<table>'];
@@ -241,8 +259,8 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const count = group.files.length;
     const status = [statusPill(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
-    const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
-    const facts = [escapeHtml(describeGroup(group))];
+    const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;${lineCounts(additions, deletions, '&nbsp;')}`;
+    const facts = [escapeHtml(describeGroup(group, { mention: config.mention }))];
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
     const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
@@ -347,7 +365,7 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
         if (change) {
-          const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ''}`;
+          const words = `changed since ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ''}`;
           line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, 'warn', 'stale'), inline)}</a>`;
         }
         if (file.unresolvedThreads > 0) {
@@ -360,8 +378,10 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
         group.teamsWithUnknownMembers.length > 0
           ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`
           : '';
+      // A picture cannot mention anyone: the one person who can move the group on is named in text.
+      const sole = context.config.mention && group.soleReviewer ? [`<sub>Only @${group.soleReviewer} can approve</sub>`] : [];
       lines.push(
-        `<tbody><tr><td><details${group.kind === 'ok' ? '' : ' open'}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${files.join('<br>')}${unknownTeams}</details></td></tr></tbody>`,
+        `<tbody><tr><td><details${group.kind === 'ok' ? '' : ' open'}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join('<br>')}${unknownTeams}</details></td></tr></tbody>`,
       );
     }
     lines.push('</table>');

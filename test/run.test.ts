@@ -119,7 +119,7 @@ describe('one pull request', () => {
     expect(pull.body).toContain('approved by kim at HEAD~1, untouched since');
     expect(pull.body).toContain(' · ravi approved at HEAD~1<details open>');
     expect(pull.body).not.toContain('before the latest push');
-    expect(pull.body).toContain(`changed since ravi approved at HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
+    expect(pull.body).toContain(`changed since HEAD~1: <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">+6 −2</a>`);
     expect(pull.body).not.toContain('diff since approval');
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
@@ -167,13 +167,36 @@ describe('one pull request', () => {
     expect(pull.body).toContain('#diff-b1606b6a7b803da7581331a0fd27a3b5f1f83db22c5d96ec6ac606668cdb7b0c"><samp>pkg/bucket.go</samp>');
   });
 
-  it('never notifies anyone from the description: no @name GitHub would link as a mention', async () => {
+  it('never notifies anyone from the description when two or more people could approve', async () => {
     const pull = singlePull();
     pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
     const visible = (pull.body ?? '').replace(/<!-- turfwar:state [\s\S]*? -->/, '');
     expect(visible).toContain('<samp><span>@</span>acme/payments</samp>');
     expect(visible).not.toMatch(/@[\w-]/);
+  });
+
+  it('mentions the one person who can still approve a group, unless the config says not to', async () => {
+    const pull = singlePull();
+    // The author is in payments: luis is the only one left who can approve it.
+    pull.author = 'kim';
+    pull.reviews.push({ user: 'sam', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('needs review from @luis');
+    // Security needs two: sam approved, noor is the last.
+    expect(pull.body).toContain('sam approved · 1 more from @noor');
+    expect(pull.body).toContain('needs review from ravi or mei');
+
+    github.textByRef.get('main')!['.github/turfwar.yml'] = 'mention: false\n';
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('needs review from luis');
+    expect(pull.body).not.toContain('@luis');
+  });
+
+  it('colours line counts with the only colour GitHub Markdown keeps: its math', async () => {
+    const pull = singlePull();
+    await refresh(github, [10], OPTIONS);
+    expect(pull.body).toContain('</samp></a> $\\color{#2da44e}{\\textsf{+18}}$ $\\color{#e5534b}{\\textsf{−6}}$');
   });
 
   it('in a dry run, computes everything and writes nothing', async () => {
@@ -352,7 +375,7 @@ describe('a stack', () => {
     await refresh(github, [101], OPTIONS);
 
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
-    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since ravi approved at c100000 (before a force-push)`);
+    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since c100000 (before a force-push)`);
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
     expect(wiring.body).toContain('approved by kim before a force-push<');
     expect(core.body).not.toContain('[!NOTE]');

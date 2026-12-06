@@ -72,6 +72,42 @@ function pr(overrides: Partial<PrData> = {}): PrData {
   };
 }
 
+const SOLO_CODEOWNERS = parseCodeowners(
+  ['/a/  @dana', '/b/  @acme/solo', '/c/  @acme/pair', '/d/  @acme/security', '/e/  @acme/payments', '/f/  @acme/docs'].join('\n'),
+  '.github/CODEOWNERS',
+  'main',
+);
+const SOLO_SETTINGS: Settings = {
+  required: (key) => (key === '@acme/security' ? 2 : 1),
+  membersOf: (key) => ({ ...MEMBERS, '@acme/solo': ['lee'], '@acme/pair': ['pat', 'kai'] })[key] ?? null,
+};
+const soleOf = (path: string, reviews: Review[] = [], author = 'pat') =>
+  buildModel(
+    pr({ author, files: [{ path, additions: 1, deletions: 0 }], reviews }),
+    SOLO_CODEOWNERS,
+    SOLO_SETTINGS,
+  ).groups[0]?.soleReviewer;
+
+describe('the one person who can move a group on', () => {
+  it.each([
+    ['a person is the owner', 'a/x', [], 'dana'],
+    ['a team of one', 'b/x', [], 'lee'],
+    ['a team of two with the author in it', 'c/x', [], 'kai'],
+    ['the last member left for a required approval', 'd/x', [review('sam', 'APPROVED', C3)], 'noor'],
+    ['an approval gone stale, with one person who can give it', 'a/x', [review('dana', 'APPROVED', C1)], 'dana'],
+    ['nobody once the group is approved', 'a/x', [review('dana', 'APPROVED', C3)], null],
+    ['nobody when two can', 'e/x', [], null],
+    ['nobody when a team cannot be read', 'f/x', [], null],
+  ] as const)('%s', (_name, path, reviews, expected) => {
+    expect(soleOf(path, [...reviews], 'pat')).toBe(expected);
+  });
+
+  it('never counts the author as a reviewer', () => {
+    const view = buildModel(pr({ author: 'kim' }), CODEOWNERS, SETTINGS).groups.find((candidate) => candidate.key === '@acme/payments');
+    expect(view?.reviewers).toEqual(['luis']);
+  });
+});
+
 const group = (data: PrData, key: string) => {
   const found = buildModel(data, CODEOWNERS, SETTINGS).groups.find((candidate) => candidate.key === key);
   if (!found) throw new Error(`no group ${key}`);

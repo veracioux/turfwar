@@ -7023,7 +7023,8 @@ class HttpGitHub {
       headSha: pull.head.sha,
       headRef: pull.head.ref,
       baseRef: pull.base.ref,
-      labels: pull.labels.map((label) => label.name)
+      labels: pull.labels.map((label) => label.name),
+      author: pull.user?.login ?? null
     };
   }
   async listPullFiles(number) {
@@ -7424,6 +7425,7 @@ var DEFAULT_CONFIG = {
   labels: "teams",
   labelPrefix: "needs:",
   notes: true,
+  mention: true,
   teams: {},
   require: {},
   glyphs: DEFAULT_GLYPHS,
@@ -7461,6 +7463,12 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
           config.labelPrefix = value;
         else
           warnings.push("label_prefix must be a non-empty string");
+        break;
+      case "mention":
+        if (typeof value === "boolean")
+          config.mention = value;
+        else
+          warnings.push("mention must be true or false");
         break;
       case "notes":
         if (typeof value === "boolean")
@@ -7755,6 +7763,11 @@ function buildModel(data, codeowners, settings) {
         stats: data.changedSince[latestStale.review.commitId]?.[file.path] ?? null
       } : null
     }));
+    const author = data.author?.toLowerCase();
+    const reviewers = [
+      ...new Set(owners.flatMap((owner) => owner.kind === "user" ? [owner.login] : owner.kind === "team" ? [...settings.membersOf(lower(codeownerKey(owner))) ?? []] : []))
+    ].filter((login) => login.toLowerCase() !== author);
+    const unknownTeams = owners.filter((owner) => owner.kind === "team" && settings.membersOf(lower(codeownerKey(owner))) === null).map(codeownerKey);
     views.push({
       key,
       owners: owners.map(codeownerKey),
@@ -7768,14 +7781,20 @@ function buildModel(data, codeowners, settings) {
         isCarried: changed.length === 0 && review.commitId !== data.headSha && !data.commits.includes(review.commitId)
       })),
       changesRequestedBy: standing.filter((review) => review.state === "CHANGES_REQUESTED" && eligible(review, owners, settings)).map((review) => review.user),
-      reviewers: [
-        ...new Set(owners.flatMap((owner) => owner.kind === "user" ? [owner.login] : owner.kind === "team" ? [...settings.membersOf(lower(codeownerKey(owner))) ?? []] : []))
-      ],
-      teamsWithUnknownMembers: owners.filter((owner) => owner.kind === "team" && settings.membersOf(lower(codeownerKey(owner))) === null).map(codeownerKey),
+      reviewers,
+      soleReviewer: soleReviewerOf(kind, reviewers, fresh.map(({ review }) => review.user), unknownTeams.length > 0),
+      teamsWithUnknownMembers: unknownTeams,
       files: fileViews
     });
   }
   return { number: data.number, title: data.title, headSha: data.headSha, groups: views, unownedFiles };
+}
+function soleReviewerOf(kind, reviewers, freshApprovers, isMembershipUnknown) {
+  if (kind === "ok" || isMembershipUnknown)
+    return null;
+  const approved = new Set(freshApprovers.map((login) => login.toLowerCase()));
+  const left = reviewers.filter((login) => !approved.has(login.toLowerCase()));
+  return left.length === 1 ? left[0] : null;
 }
 function statusesOf(model) {
   return Object.fromEntries(model.groups.map((group) => [group.key, { kind: group.kind, have: group.have, need: group.need }]));
@@ -8280,7 +8299,9 @@ function listOf(names, conjunction) {
     return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
 }
-function describeGroup(group) {
+function describeGroup(group, { mention = false } = {}) {
+  const sole = group.soleReviewer;
+  const name = (login) => mention && sole && login.toLowerCase() === sole.toLowerCase() ? `@${login}` : login;
   const fresh = group.approvals.filter((approval) => approval.fresh);
   const approvedBy = new Set(fresh.map((approval) => approval.user.toLowerCase()));
   const others = group.reviewers.filter((reviewer) => !approvedBy.has(reviewer.toLowerCase()));
@@ -8293,16 +8314,17 @@ function describeGroup(group) {
     }
     case "part": {
       const more = `${group.need - group.have} more`;
-      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others)}` : `${more} needed`}`;
+      return `${allOf(fresh.map((approval) => approval.user))} approved · ${others.length ? `${more} from ${eitherOf(others.map(name))}` : `${more} needed`}`;
     }
     case "stale": {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval)
         return "approval is out of date";
-      return latestApproval.approvedAt.includes("force-push") ? `${latestApproval.user} approved before a force-push` : `${latestApproval.user} approved at ${latestApproval.approvedAt}`;
+      const approved = latestApproval.approvedAt.includes("force-push") ? `${name(latestApproval.user)} approved before a force-push` : `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
+      return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
     default:
-      return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers)}` : "needs review";
+      return group.reviewers.length > 0 ? `needs review from ${eitherOf(group.reviewers.map(name))}` : "needs review";
   }
 }
 function statusPill2(config, kind) {
@@ -8319,13 +8341,13 @@ function fileLine(file, model, context) {
   const fitted = context.fitPath?.(file.path);
   const shown = fitted ? `${fitted.folders}${fitted.name}` : file.path;
   const tooltip = shown === file.path ? "" : ` title="${escapeHtml(file.path)}"`;
-  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> +${file.additions} −${file.deletions}`;
+  let line = `${icon}<a href="${escapeHtml(fileUrl(context, model.number, file.path))}"${tooltip}><samp>${escapeHtml(shown)}</samp></a> ${lineCounts(file.additions, file.deletions)}`;
   if (file.changeSinceApproval) {
-    const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
+    const { since, sha, isInBranch, stats } = file.changeSinceApproval;
     const diff = isInBranch ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
     const counts = stats ? `+${stats.additions} −${stats.deletions}` : null;
     const changed = counts ? "changed" : link(diff, "changed");
-    line += ` · ${glyph(config, "stale")} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+    line += ` · ${glyph(config, "stale")} ${changed} since ${escapeHtml(since)}`;
     if (counts)
       line += `: ${link(diff, counts)}`;
   }
@@ -8334,6 +8356,9 @@ function fileLine(file, model, context) {
     line += ` · \uD83D\uDCAC ${file.firstUnresolvedUrl ? link(file.firstUnresolvedUrl, words) : words}`;
   }
   return line;
+}
+function lineCounts(additions, deletions, gap = " ") {
+  return `$\\color{#2da44e}{\\textsf{+${additions}}}$${gap}$\\color{#e5534b}{\\textsf{−${deletions}}}$`;
 }
 function groupsTable(model, context) {
   const { config } = context;
@@ -8344,8 +8369,8 @@ function groupsTable(model, context) {
     const count = group.files.length;
     const status = [statusPill2(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
-    const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
-    const facts = [escapeHtml(describeGroup(group))];
+    const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;${lineCounts(additions, deletions, "&nbsp;")}`;
+    const facts = [escapeHtml(describeGroup(group, { mention: config.mention }))];
     if (group.changesRequestedBy.length > 0)
       facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
     const headline = `${[...status, owners].join("&nbsp;")} · ${size} · ${facts.join(" · ")}`;
@@ -8424,7 +8449,7 @@ function renderMapImage(model, state, context, images) {
         let line = `<a href="${fileUrl(context, model.number, file.path)}">${picture(fileDrawing(file, context.fitPath?.(file.path)), 'height="22" align="absmiddle"')}</a>`;
         const change = file.changeSinceApproval;
         if (change) {
-          const words = `changed since ${change.by} approved at ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ""}`;
+          const words = `changed since ${change.since}${change.stats ? `: +${change.stats.additions} −${change.stats.deletions}` : ""}`;
           line += ` <a href="${diffUrl(change)}">${picture(pillDrawing(words, "warn", "stale"), inline)}</a>`;
         }
         if (file.unresolvedThreads > 0) {
@@ -8434,7 +8459,8 @@ function renderMapImage(model, state, context, images) {
         return line;
       });
       const unknownTeams = group.teamsWithUnknownMembers.length > 0 ? `<br><sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>` : "";
-      lines.push(`<tbody><tr><td><details${group.kind === "ok" ? "" : " open"}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${files.join("<br>")}${unknownTeams}</details></td></tr></tbody>`);
+      const sole = context.config.mention && group.soleReviewer ? [`<sub>Only @${group.soleReviewer} can approve</sub>`] : [];
+      lines.push(`<tbody><tr><td><details${group.kind === "ok" ? "" : " open"}><summary>${picture(rowDrawing(group, who), 'align="absmiddle"')}</summary>${[...sole, ...files].join("<br>")}${unknownTeams}</details></td></tr></tbody>`);
     }
     lines.push("</table>");
   }
@@ -8668,6 +8694,7 @@ async function loadPrData(github, pull) {
   return {
     number: pull.number,
     title: pull.title,
+    author: pull.author,
     headSha: pull.headSha,
     commits,
     files,

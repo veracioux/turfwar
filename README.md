@@ -64,6 +64,7 @@ jobs:
 labels: teams          # teams | all | none
 label_prefix: "needs:"
 notes: true            # comment when an approval goes stale
+mention: true          # mention the one person who can still approve an owner group
 teams:                 # members, for tokens that cannot read the org's teams
   "@acme/security": [sam, noor]
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule
