@@ -371,7 +371,7 @@ jobs:
     expectThat(`#${core}: needs:${USER} label removed, needs:security kept`, JSON.stringify(labels(corePull)) === JSON.stringify(['needs:security']), JSON.stringify(labels(corePull)));
     const notes = await comments(core);
     expectThat(`#${core}: one change note`, notes.length === 1, String(notes.length));
-    expectThat('the note names the change', notes[0]?.includes(`Approved · <code>@${USER}</code>`) ?? false, notes[0] ?? '');
+    expectThat('the note names the change', notes[0]?.includes(`Approved · <samp><span>@</span>${USER}</samp>`) ?? false, notes[0] ?? '');
     const wiringPull = await getPull(wiring);
     expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
   }
@@ -400,7 +400,7 @@ jobs:
   await until(`#${core} stale for @${USER}`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'stale');
   {
     const corePull = await getPull(core);
-    expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/code>.*changed since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
+    expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/samp>.*changed since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
     expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
     expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
     expectThat(`#${wiring}: approval carried over the restack`, status(readState((await getPull(wiring)).body), `@${USER}`)?.kind === 'ok');
@@ -420,7 +420,7 @@ jobs:
   console.log(`\n6. ${USER} approves #${core} again; the config drops the second required approval`);
   await api(`/repos/${FULL}/pulls/${core}/reviews`, { method: 'POST', body: { event: 'APPROVE', body: 'Re-checked bucket.go.' } });
   await until(`#${core} approved again`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'ok');
-  expectThat(`#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`, (await getPull(wiring)).body?.includes(`\`${TEAM}\` (1 of 2)`) ?? false);
+  expectThat(`#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`, (await getPull(wiring)).body?.includes(`<samp><span>@</span>${TEAM.slice(1)}</samp> (1 of 2)`) ?? false);
   git(['checkout', '-q', 'main']);
   write('.github/turfwar.yml', config(1));
   commit('One security approval is enough');

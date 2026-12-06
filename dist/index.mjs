@@ -7667,9 +7667,10 @@ function escapeHtml(text) {
 }
 function glyph(config, kind) {
   const value = config.glyphs[kind];
-  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16">` : value;
+  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="middle">` : value;
 }
-var ownerCode = (owner) => `<code>${escapeHtml(owner)}</code>`;
+var ownerHtml = (owner) => owner.startsWith("@") ? `<samp><span>@</span>${escapeHtml(owner.slice(1))}</samp>` : `<samp>${escapeHtml(owner)}</samp>`;
+var ownerKeyHtml = (key) => key.split(" ").map(ownerHtml).join(" or ");
 var shortSha = (sha) => sha.slice(0, 7);
 function pullUrl(context, number) {
   return `${context.serverUrl}/${context.owner}/${context.repo}/pull/${number}`;
@@ -7687,7 +7688,7 @@ function describeGroup(group) {
   switch (group.kind) {
     case "ok": {
       const latestFresh = fresh[fresh.length - 1];
-      const at = !latestFresh || latestFresh.approvedAt === "HEAD" ? "at HEAD" : latestFresh.isCarried ? "before a force-push; files unchanged, approval carried over ↻" : `at ${latestFresh.approvedAt}, untouched since`;
+      const at = !latestFresh || latestFresh.approvedAt === "HEAD" ? "at HEAD" : latestFresh.isCarried ? "before a force-push" : `at ${latestFresh.approvedAt}, untouched since`;
       return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
     }
     case "part":
@@ -7710,12 +7711,12 @@ function statusPill(config, kind) {
     return `${glyph(config, kind)} <b>${KIND_LABEL[kind]}</b>`;
   return themedPicture(pill, KIND_LABEL[kind]);
 }
-var themedPicture = (image, alt) => `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20"></picture>`;
+var themedPicture = (image, alt) => `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="middle"></picture>`;
 var link = (href, text) => `<a href="${escapeHtml(href)}">${text}</a>`;
 function fileLine(file, model, context) {
   const { config } = context;
-  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14"> ` : "";
-  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<code>${escapeHtml(file.path)}</code>`)} +${file.additions} −${file.deletions}`;
+  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="middle"> ` : "";
+  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
     line += ` · ${glyph(config, "stale")} changed since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
@@ -7742,20 +7743,20 @@ function groupsTable(model, context) {
     const status = [statusPill(config, group.kind)];
     if (isCarried && config.carriedPill)
       status.push(themedPicture(config.carriedPill, "carried over"));
-    const owners = group.owners.map((owner) => `<b><samp>${escapeHtml(owner)}</samp></b>`).join(" or ");
+    const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
     const review = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0)
       review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
     if (group.teamsWithUnknownMembers.length > 0)
-      review.push(`<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`);
-    rows.push(`<tr><td>${status.join(" ")}</td><td>${owners}</td><td>${count} file${count === 1 ? "" : "s"} · +${additions} −${deletions}</td><td align="right">${review.join("<br>")}</td></tr>`);
+      review.push(`<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(", ")}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`);
+    rows.push(`<tr><td>${[...status, owners].join("&nbsp;")}</td><td>${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}</td><td align="right">${review.join("<br>")}</td></tr>`);
     let summary = `${count} file${count === 1 ? "" : "s"}`;
     if (config.sliceLink) {
       const url = config.sliceLink.replace(/\{owner\}/g, encodeURIComponent(context.owner)).replace(/\{repo\}/g, encodeURIComponent(context.repo)).replace(/\{number\}/g, String(model.number)).replace(/\{owners\}/g, encodeURIComponent(group.owners.join(" ")));
       summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
     }
     const files = group.files.map((file) => fileLine(file, model, context)).join("<br>");
-    rows.push(`<tr><td colspan="4"><details${group.kind === "ok" ? "" : " open"}><summary>${summary}</summary>${files}</details></td></tr>`);
+    rows.push(`<tr><td colspan="3"><details${group.kind === "ok" ? "" : " open"}><summary>${summary}</summary>${files}</details></td></tr>`);
   }
   rows.push("</table>");
   return rows.join(`
@@ -7771,7 +7772,7 @@ function stackSection(model, entries, context) {
   if (landing) {
     const { entry, blockers, above } = landing;
     const state = blockers.length === 0 ? `${glyph(config, "ok")} ready to merge` : `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} needs review from ${blockers.map(({ key, status }) => {
-      const owners = key.split(" ").map((owner) => `\`${owner}\``).join(" or ");
+      const owners = ownerKeyHtml(key);
       const note = status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "";
       return owners + note;
     }).join(", ")}`;
@@ -7792,7 +7793,7 @@ function stackSection(model, entries, context) {
         return "—";
       return status.kind === "part" ? `${glyph(config, "part")} ${status.have}/${status.need}` : glyph(config, status.kind);
     });
-    const owners = key.split(" ").map((owner) => `\`${owner}\``).join(" or ");
+    const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(" | ")} |`);
   }
   const carried = entries.reduce((sum, entry) => sum + entry.carried, 0);
@@ -7875,7 +7876,7 @@ function renderNote(model, changes, config) {
   const headline = isEveryGroupApproved ? `${glyph(config, "ok")} **Every owner group approved**` : "**Owner review status changed**";
   const lines = [NOTE_MARKER, headline, ""];
   for (const change of changes) {
-    const owners = change.key.split(" ").map(ownerCode).join(" or ");
+    const owners = ownerKeyHtml(change.key);
     const group = groups.get(change.key);
     if (!change.to || !group) {
       lines.push(`- ${owners}: no longer owns a file in this pull request`);

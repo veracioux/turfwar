@@ -63,12 +63,17 @@ export function escapeHtml(text: string): string {
 export function glyph(config: Config, kind: Kind): string {
   const value = config.glyphs[kind];
   return /^https?:\/\//.test(value)
-    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16">`
+    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="middle">`
     : value;
 }
 
-const ownerCode = (owner: string) => `<code>${escapeHtml(owner)}</code>`;
-const ownersCode = (group: { owners: readonly string[] }) => group.owners.map(ownerCode).join(' or ');
+/**
+ * An owner in monospace. The `@` sits in its own element: GitHub links `@name` in a single text
+ * node as a mention, and a mention notifies.
+ */
+export const ownerHtml = (owner: string) =>
+  owner.startsWith('@') ? `<samp><span>@</span>${escapeHtml(owner.slice(1))}</samp>` : `<samp>${escapeHtml(owner)}</samp>`;
+const ownerKeyHtml = (key: string) => key.split(' ').map(ownerHtml).join(' or ');
 const shortSha = (sha: string) => sha.slice(0, 7);
 
 export function pullUrl(context: RenderContext, number: number): string {
@@ -95,7 +100,7 @@ export function describeGroup(group: GroupView): string {
       const at = !latestFresh || latestFresh.approvedAt === 'HEAD'
         ? 'at HEAD'
         : latestFresh.isCarried
-          ? 'before a force-push; files unchanged, approval carried over ↻'
+          ? 'before a force-push'
           : `at ${latestFresh.approvedAt}, untouched since`;
       return group.need > 1 ? `${group.have} of ${group.need} approvals: ${names(fresh)}` : `approved by ${names(fresh)} ${at}`;
     }
@@ -128,14 +133,14 @@ export function statusPill(config: Config, kind: Kind): string {
 }
 
 const themedPicture = (image: ThemedImage, alt: string) =>
-  `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20"></picture>`;
+  `<picture><source media="(prefers-color-scheme: dark)" srcset="${escapeHtml(image.dark)}"><img src="${escapeHtml(image.light)}" alt="${escapeHtml(alt)}" height="20" align="middle"></picture>`;
 
 const link = (href: string, text: string) => `<a href="${escapeHtml(href)}">${text}</a>`;
 
 function fileLine(file: GroupView['files'][number], model: PrModel, context: RenderContext): string {
   const { config } = context;
-  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14"> ` : '';
-  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<code>${escapeHtml(file.path)}</code>`)} +${file.additions} −${file.deletions}`;
+  const icon = config.fileIcon ? `<img src="${escapeHtml(config.fileIcon)}" alt="" height="14" align="middle"> ` : '';
+  let line = `${icon}${link(fileUrl(context, model.number, file.path), `<samp>${escapeHtml(file.path)}</samp>`)} +${file.additions} −${file.deletions}`;
   if (file.changeSinceApproval) {
     const { by, since, sha, isInBranch, stats } = file.changeSinceApproval;
     line += ` · ${glyph(config, 'stale')} changed since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
@@ -165,15 +170,15 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const isCarried = group.kind === 'ok' && group.approvals.some((approval) => approval.fresh && approval.isCarried);
     const status = [statusPill(config, group.kind)];
     if (isCarried && config.carriedPill) status.push(themedPicture(config.carriedPill, 'carried over'));
-    const owners = group.owners.map((owner) => `<b><samp>${escapeHtml(owner)}</samp></b>`).join(' or ');
+    const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
     const review = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0) review.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
     if (group.teamsWithUnknownMembers.length > 0)
       review.push(
-        `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerCode).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
+        `<sub>Can't read the members of ${group.teamsWithUnknownMembers.map(ownerHtml).join(', ')}: list them under <code>teams:</code> in the turfwar config, or give the action a token that can read the organization's teams.</sub>`,
       );
     rows.push(
-      `<tr><td>${status.join(' ')}</td><td>${owners}</td><td>${count} file${count === 1 ? '' : 's'} · +${additions} −${deletions}</td><td align="right">${review.join('<br>')}</td></tr>`,
+      `<tr><td>${[...status, owners].join('&nbsp;')}</td><td>${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}</td><td align="right">${review.join('<br>')}</td></tr>`,
     );
 
     let summary = `${count} file${count === 1 ? '' : 's'}`;
@@ -186,7 +191,7 @@ function groupsTable(model: PrModel, context: RenderContext): string {
       summary += ` · ${link(url, escapeHtml(config.sliceLinkLabel))}`;
     }
     const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
-    rows.push(`<tr><td colspan="4"><details${group.kind === 'ok' ? '' : ' open'}><summary>${summary}</summary>${files}</details></td></tr>`);
+    rows.push(`<tr><td colspan="3"><details${group.kind === 'ok' ? '' : ' open'}><summary>${summary}</summary>${files}</details></td></tr>`);
   }
   rows.push('</table>');
   return rows.join('\n');
@@ -207,7 +212,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
         ? `${glyph(config, 'ok')} ready to merge`
         : `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} needs review from ${blockers
             .map(({ key, status }) => {
-              const owners = key.split(' ').map((owner) => `\`${owner}\``).join(' or ');
+              const owners = ownerKeyHtml(key);
               const note = status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : '';
               return owners + note;
             })
@@ -229,7 +234,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
       if (!status) return '—';
       return status.kind === 'part' ? `${glyph(config, 'part')} ${status.have}/${status.need}` : glyph(config, status.kind);
     });
-    const owners = key.split(' ').map((owner) => `\`${owner}\``).join(' or ');
+    const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(' | ')} |`);
   }
   const carried = entries.reduce((sum, entry) => sum + entry.carried, 0);
@@ -323,7 +328,7 @@ export function renderNote(model: PrModel, changes: readonly Transition[], confi
     : '**Owner review status changed**';
   const lines = [NOTE_MARKER, headline, ''];
   for (const change of changes) {
-    const owners = change.key.split(' ').map(ownerCode).join(' or ');
+    const owners = ownerKeyHtml(change.key);
     const group = groups.get(change.key);
     if (!change.to || !group) {
       lines.push(`- ${owners}: no longer owns a file in this pull request`);

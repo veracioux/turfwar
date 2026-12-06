@@ -95,7 +95,7 @@ describe('one pull request', () => {
     expect(pull.labels.sort()).toEqual(['needs:platform', 'needs:security']);
     const notes = github.writes.filter((write) => write.kind === 'comment');
     expect(notes).toHaveLength(1);
-    expect(notes[0]?.kind === 'comment' && notes[0].body).toContain('Approved · <code>@acme/payments</code>: approved by kim at HEAD');
+    expect(notes[0]?.kind === 'comment' && notes[0].body).toContain('Approved · <samp><span>@</span>acme/payments</samp>: approved by kim at HEAD');
   });
 
   it('on a push: an approval stays where its files are untouched and goes stale where they changed', async () => {
@@ -119,15 +119,17 @@ describe('one pull request', () => {
     expect(pull.body).toContain(`changed since ravi approved at HEAD~1: +6 −2 · <a href="https://github.com/acme/shop/pull/10/files/${sha('a1')}..${sha('a2')}">diff since approval</a>`);
     expect(pull.labels).toContain('needs:platform');
     const note = github.writes.filter((write) => write.kind === 'comment').at(-1);
-    expect(note?.kind === 'comment' && note.body).toContain('Stale · <code>@acme/platform</code>');
+    expect(note?.kind === 'comment' && note.body).toContain('Stale · <samp><span>@</span>acme/platform</samp>');
     expect(note?.kind === 'comment' && note.body).toContain('`pkg/bucket.go`');
   });
 
-  it('never notifies anyone from the description: reviewers are named without @', async () => {
+  it('never notifies anyone from the description: no @name GitHub would link as a mention', async () => {
     const pull = singlePull();
     pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
-    expect(pull.body).not.toContain('@kim');
+    const visible = (pull.body ?? '').replace(/<!-- turfwar:state [\s\S]*? -->/, '');
+    expect(visible).toContain('<samp><span>@</span>acme/payments</samp>');
+    expect(visible).not.toMatch(/@[\w-]/);
   });
 
   it('in a dry run, computes everything and writes nothing', async () => {
@@ -156,7 +158,7 @@ describe('one pull request', () => {
     pull.reviews.push({ user: 'kim', state: 'APPROVED', commitId: sha('a1'), submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [10], OPTIONS);
     expect(readState(pull.body)?.statuses['@acme/payments']?.kind).toBe('ok');
-    expect(pull.body).toContain("Can't read the members of <code>@acme/platform</code>");
+    expect(pull.body).toContain("Can't read the members of <samp><span>@</span>acme/platform</samp>");
   });
 });
 
@@ -218,10 +220,10 @@ describe('a stack', () => {
     expect(wiring.body).toContain('**▶ ⚪ [2nd (#102)]');
     expect(docs.body).toContain('**▶ ⚪ [3rd (#103)]');
     expect(wiring.body).toContain('#### This PR · 2nd (#102)');
-    expect(wiring.body).toMatch(/<code>services\/checkout\/handler.go<\/code><\/a> \+18 −6 · also changed in 3rd \(#103\)/);
-    expect(docs.body).toMatch(/<code>services\/checkout\/handler.go<\/code><\/a> \+3 −1 · also changed in 2nd \(#102\)/);
+    expect(wiring.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+18 −6 · also changed in 3rd \(#103\)/);
+    expect(docs.body).toMatch(/<samp>services\/checkout\/handler.go<\/samp><\/a> \+3 −1 · also changed in 2nd \(#102\)/);
     expect(core.body).toContain('**Next to land:** [1st (#101)]');
-    expect(core.body).toContain('needs review from `@acme/platform`, `@acme/security` · 2 PRs stacked on it');
+    expect(core.body).toContain('needs review from <samp><span>@</span>acme/platform</samp>, <samp><span>@</span>acme/security</samp> · 2 PRs stacked on it');
   });
 
   it('a restack that leaves a file alone keeps its approval; the amended file goes stale', async () => {
@@ -242,7 +244,7 @@ describe('a stack', () => {
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
     expect(core.body).toContain('changed since ravi approved at c100000 (before a force-push)');
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
-    expect(wiring.body).toContain('approved by kim before a force-push; files unchanged, approval carried over ↻');
+    expect(wiring.body).toContain('approved by kim before a force-push<');
     expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">diff since approval</a>`);
     expect(core.body).toContain('> [!NOTE]\n> ↻ 1 approval was given before a force-push or restack and still counts');
   });
