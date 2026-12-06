@@ -271,7 +271,9 @@ describe('a stack', () => {
     wiring.baseRef = 'main';
     await refresh(github, [102], OPTIONS);
     expect(readState(wiring.body)?.stack).toEqual([101, 102, 103]);
-    expect(wiring.body).toContain('[1st (#101)](https://github.com/acme/shop/pull/101 "Token bucket core") · merged');
+    expect(wiring.body).toContain('| 🟣 [1st (#101)](https://github.com/acme/shop/pull/101 "Token bucket core") |');
+    expect(wiring.body).toContain('🟣 merged · — no files');
+    expect(wiring.body).not.toContain('· merged |');
     expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
   });
 });

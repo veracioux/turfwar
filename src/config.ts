@@ -3,8 +3,11 @@ import type { Kind } from './model.js';
 
 export type LabelMode = 'teams' | 'all' | 'none';
 
+/** A status, or a merged pull request in a stack's grid. */
+export type GlyphName = Kind | 'merged';
+
 /** What marks each status: an emoji, or the URL of an image (shown 16px high). */
-export type Glyphs = Record<Kind, string>;
+export type Glyphs = Record<GlyphName, string>;
 
 /** An image in two versions, picked by the reader's GitHub theme. */
 export interface ThemedImage {
@@ -29,7 +32,7 @@ export interface Config {
   fileIcon: string | null;
 }
 
-export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪' };
+export const DEFAULT_GLYPHS: Glyphs = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪', merged: '🟣' };
 
 /**
  * Defaults, with the images served from where the action itself lives (`assets/glyphs/` at the
@@ -41,7 +44,13 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
   const pill = (name: string) => ({ light: image(`pill-${name}-light`), dark: image(`pill-${name}-dark`) });
   return {
     ...DEFAULT_CONFIG,
-    glyphs: { ok: image('approved'), part: image('partly-approved'), stale: image('stale'), wait: image('needs-review') },
+    glyphs: {
+      ok: image('approved'),
+      part: image('partly-approved'),
+      stale: image('stale'),
+      wait: image('needs-review'),
+      merged: image('merged'),
+    },
     pills: { ok: pill('approved'), part: pill('partly-approved'), stale: pill('stale'), wait: pill('needs-review') },
     fileIcon: image('file'),
   };
@@ -132,11 +141,11 @@ export function parseConfig(
           break;
         }
         for (const [name, image] of Object.entries(value)) {
-          const kind = GLYPH_NAMES[name];
+          const kind = PILL_NAMES[name];
           if (kind && typeof image === 'string' && image) config.pills[kind] = { light: image, dark: image };
           else if (kind && isRecord(image) && typeof image.light === 'string' && typeof image.dark === 'string')
             config.pills[kind] = { light: image.light, dark: image.dark };
-          else warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(', ')}, with a URL or {light, dark}`);
+          else warnings.push(`pills.${name} must be one of ${Object.keys(PILL_NAMES).join(', ')}, with a URL or {light, dark}`);
         }
         break;
       case 'file_icon':
@@ -150,12 +159,14 @@ export function parseConfig(
   return { config, warnings };
 }
 
-const GLYPH_NAMES: Record<string, Kind> = {
+const PILL_NAMES: Record<string, Kind> = {
   approved: 'ok',
   partly_approved: 'part',
   stale: 'stale',
   needs_review: 'wait',
 };
+
+const GLYPH_NAMES: Record<string, GlyphName> = { ...PILL_NAMES, merged: 'merged' };
 
 /** Approvals a group needs: its own entry, else the most any of its owners asks for, else 1. */
 export function requiredApprovals(config: Config, groupKey: string): number {

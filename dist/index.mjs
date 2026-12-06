@@ -7341,7 +7341,7 @@ var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
 // src/config.ts
-var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪" };
+var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪", merged: "\uD83D\uDFE3" };
 function defaultConfig(assetBaseUrl) {
   if (!assetBaseUrl)
     return DEFAULT_CONFIG;
@@ -7349,7 +7349,13 @@ function defaultConfig(assetBaseUrl) {
   const pill = (name) => ({ light: image(`pill-${name}-light`), dark: image(`pill-${name}-dark`) });
   return {
     ...DEFAULT_CONFIG,
-    glyphs: { ok: image("approved"), part: image("partly-approved"), stale: image("stale"), wait: image("needs-review") },
+    glyphs: {
+      ok: image("approved"),
+      part: image("partly-approved"),
+      stale: image("stale"),
+      wait: image("needs-review"),
+      merged: image("merged")
+    },
     pills: { ok: pill("approved"), part: pill("partly-approved"), stale: pill("stale"), wait: pill("needs-review") },
     fileIcon: image("file")
   };
@@ -7445,13 +7451,13 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
           break;
         }
         for (const [name, image] of Object.entries(value)) {
-          const kind = GLYPH_NAMES[name];
+          const kind = PILL_NAMES[name];
           if (kind && typeof image === "string" && image)
             config.pills[kind] = { light: image, dark: image };
           else if (kind && isRecord(image) && typeof image.light === "string" && typeof image.dark === "string")
             config.pills[kind] = { light: image.light, dark: image.dark };
           else
-            warnings.push(`pills.${name} must be one of ${Object.keys(GLYPH_NAMES).join(", ")}, with a URL or {light, dark}`);
+            warnings.push(`pills.${name} must be one of ${Object.keys(PILL_NAMES).join(", ")}, with a URL or {light, dark}`);
         }
         break;
       case "file_icon":
@@ -7466,12 +7472,13 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
   }
   return { config, warnings };
 }
-var GLYPH_NAMES = {
+var PILL_NAMES = {
   approved: "ok",
   partly_approved: "part",
   stale: "stale",
   needs_review: "wait"
 };
+var GLYPH_NAMES = { ...PILL_NAMES, merged: "merged" };
 function requiredApprovals(config, groupKey) {
   const own = config.require[groupKey.toLowerCase()];
   if (own)
@@ -7644,9 +7651,10 @@ var LEVEL_KIND = { full: "ok", part: "part", none: "wait" };
 function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-function glyph(config, kind) {
-  const value = config.glyphs[kind];
-  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="absmiddle">` : value;
+var GLYPH_LABEL = { ...KIND_LABEL, merged: "Merged" };
+function glyph(config, name) {
+  const value = config.glyphs[name];
+  return /^https?:\/\//.test(value) ? `<img src="${escapeHtml(value)}" alt="${GLYPH_LABEL[name]}" height="16" align="absmiddle">` : value;
 }
 var ownerHtml = (owner) => owner.startsWith("@") ? `<samp><span>@</span>${escapeHtml(owner.slice(1))}</samp>` : `<samp>${escapeHtml(owner)}</samp>`;
 var ownerKeyHtml = (key) => key.split(" ").map(ownerHtml).join(" or ");
@@ -7768,7 +7776,8 @@ function stackSection(model, entries, context) {
     lines.push(`${glyph(config, "ok")} Every pull request in the stack has merged.`, "");
   }
   const header = entries.map((entry) => {
-    const text = `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} ${link(entry)}${entry.state === "merged" ? " · merged" : ""}`;
+    const mark = entry.state === "merged" ? glyph(config, "merged") : glyph(config, LEVEL_KIND[levelOf(entry.statuses)]);
+    const text = `${mark} ${link(entry)}`;
     return entry.number === model.number ? `${text} (this PR)` : text;
   });
   lines.push(`| Owner | ${header.join(" | ")} |`, `| --- |${" --- |".repeat(entries.length)}`);
@@ -7782,7 +7791,7 @@ function stackSection(model, entries, context) {
     const owners = ownerKeyHtml(key);
     lines.push(`| ${owners} | ${cells.join(" | ")} |`);
   }
-  lines.push("", `<sub>${glyph(config, "ok")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review · — no files for that owner</sub>`);
+  lines.push("", `<sub>${glyph(config, "ok")} approved · ${glyph(config, "part")} partly approved · ${glyph(config, "stale")} stale · ${glyph(config, "wait")} needs review${entries.some((entry) => entry.state === "merged") ? ` · ${glyph(config, "merged")} merged` : ""} · — no files for that owner</sub>`);
   return lines.join(`
 `);
 }

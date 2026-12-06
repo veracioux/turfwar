@@ -176,9 +176,9 @@ function expectThat(name: string, condition: boolean, detail = ''): void {
 const status = (state: MapState | null, key: string) => state?.statuses[key];
 
 /** Whether `text` follows the glyph for `kind`, as an emoji or as an image, optionally after `prefix`. */
-function glyphBefore(body: string | null | undefined, kind: 'ok' | 'part' | 'stale' | 'wait', text: string, prefix = ''): boolean {
-  const emoji = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪' }[kind];
-  const image = { ok: 'approved', part: 'partly-approved', stale: 'stale', wait: 'needs-review' }[kind];
+function glyphBefore(body: string | null | undefined, kind: 'ok' | 'part' | 'stale' | 'wait' | 'merged', text: string, prefix = ''): boolean {
+  const emoji = { ok: '🟢', part: '🟡', stale: '🟠', wait: '⚪', merged: '🟣' }[kind];
+  const image = { ok: 'approved', part: 'partly-approved', stale: 'stale', wait: 'needs-review', merged: 'merged' }[kind];
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const glyph = `(?:${escape(emoji)}|<img src="[^"]*/${image}\\.svg"[^>]*>)`;
   return new RegExp(`${escape(prefix)}${glyph} ${escape(text)}`).test(body ?? '');
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
   const images = assets
     ? [
         'glyphs:',
-        ...['approved', 'partly-approved', 'stale', 'needs-review'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
+        ...['approved', 'partly-approved', 'stale', 'needs-review', 'merged'].map((name) => `  ${name.replace('-', '_')}: ${assets}/${name}.svg`),
         'pills:',
         ...['approved', 'partly-approved', 'stale', 'needs-review'].flatMap((name) => [
           `  ${name.replace('-', '_')}:`,
@@ -440,7 +440,7 @@ jobs:
   {
     const wiringPull = await getPull(wiring);
     expectThat(`#${wiring}: base is main`, wiringPull.base.ref === 'main');
-    expectThat(`#${wiring}: #${core} stays in the grid as merged`, wiringPull.body?.includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") · merged`) ?? false, wiringPull.body ?? '');
+    expectThat(`#${wiring}: #${core} stays in the grid as merged`, glyphBefore(wiringPull.body, 'merged', `[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core")`), wiringPull.body ?? '');
     expectThat(`#${docs}: still in the stack`, JSON.stringify(readState((await getPull(docs)).body)?.stack) === JSON.stringify([core, wiring, docs]));
   }
 

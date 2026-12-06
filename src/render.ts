@@ -5,7 +5,7 @@
  * Reviewers' logins are written without `@`: a description edit then notifies nobody.
  */
 import { createHash } from 'node:crypto';
-import type { Config, ThemedImage } from './config.js';
+import type { Config, GlyphName, ThemedImage } from './config.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -60,10 +60,12 @@ export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function glyph(config: Config, kind: Kind): string {
-  const value = config.glyphs[kind];
+const GLYPH_LABEL: Record<GlyphName, string> = { ...KIND_LABEL, merged: 'Merged' };
+
+export function glyph(config: Config, name: GlyphName): string {
+  const value = config.glyphs[name];
   return /^https?:\/\//.test(value)
-    ? `<img src="${escapeHtml(value)}" alt="${KIND_LABEL[kind]}" height="16" align="absmiddle">`
+    ? `<img src="${escapeHtml(value)}" alt="${GLYPH_LABEL[name]}" height="16" align="absmiddle">`
     : value;
 }
 
@@ -230,7 +232,8 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   }
 
   const header = entries.map((entry) => {
-    const text = `${glyph(config, LEVEL_KIND[levelOf(entry.statuses)])} ${link(entry)}${entry.state === 'merged' ? ' · merged' : ''}`;
+    const mark = entry.state === 'merged' ? glyph(config, 'merged') : glyph(config, LEVEL_KIND[levelOf(entry.statuses)]);
+    const text = `${mark} ${link(entry)}`;
     return entry.number === model.number ? `${text} (this PR)` : text;
   });
   lines.push(`| Owner | ${header.join(' | ')} |`, `| --- |${' --- |'.repeat(entries.length)}`);
@@ -245,7 +248,7 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   }
   lines.push(
     '',
-    `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review · — no files for that owner</sub>`,
+    `<sub>${glyph(config, 'ok')} approved · ${glyph(config, 'part')} partly approved · ${glyph(config, 'stale')} stale · ${glyph(config, 'wait')} needs review${entries.some((entry) => entry.state === 'merged') ? ` · ${glyph(config, 'merged')} merged` : ''} · — no files for that owner</sub>`,
   );
   return lines.join('\n');
 }

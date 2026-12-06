@@ -73,11 +73,14 @@ function glyph(kind: Kind): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">${icon(kind, color)}</svg>\n`;
 }
 
+/** GitHub's merged purple, in the shade that reads on both themes; lucide's git-merge. */
+const MERGED = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8957e5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>\n`;
+
 const FILE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8b949e" stroke-width="1.4" stroke-linejoin="round"><path d="M4 1.5h5.5l3 3v10h-8.5z"/><path d="M9.5 1.5v3h3"/></svg>\n`;
 
 const out = join(import.meta.dir, 'glyphs');
 mkdirSync(out, { recursive: true });
-const files: Record<string, string> = { 'file.svg': FILE_ICON };
+const files: Record<string, string> = { 'file.svg': FILE_ICON, 'merged.svg': MERGED };
 for (const kind of Object.keys(LABEL) as Kind[]) {
   files[`${kind}.svg`] = glyph(kind);
   files[`pill-${kind}-light.svg`] = pill(kind, 'light');

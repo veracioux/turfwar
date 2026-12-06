@@ -72,6 +72,7 @@ glyphs:                # emoji, or image URLs (shown 16px high)
   partly_approved: 🟡
   stale: 🟠
   needs_review: ⚪
+  merged: 🟣          # a merged pull request in a stack
 ```
 
 ### How it decides
