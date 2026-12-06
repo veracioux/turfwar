@@ -452,7 +452,7 @@ describe('which events refresh what', () => {
 
 describe('with the map in a comment', () => {
   const inComments = () => {
-    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] = `${CONFIG}\nplacement: comment\n`;
+    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] = `${CONFIG}\npr_description:\n  enabled: false\ncomment:\n  enabled: true\n`;
   };
   const mapComments = (number: number) => (github.comments.get(number) ?? []).filter((comment) => comment.body.includes('<!-- turfwar:start -->'));
 
@@ -480,10 +480,10 @@ describe('with the map in a comment', () => {
     expect(github.writes.map((write) => write.kind)).toEqual(['editComment', 'removeLabel']);
   });
 
-  it('with bump_comment, posts a changed map anew and deletes the old one, so it is always the latest comment', async () => {
+  it('with bump, posts a changed map anew and deletes the old one, so it is always the latest comment', async () => {
     const pull = singlePull();
     inComments();
-    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] += 'bump_comment: true\n';
+    for (const files of github.textByRef.values()) files['.github/turfwar.yml'] += '  bump: true\n';
     await refresh(github, [10], OPTIONS);
     await github.createComment(10, 'Looks good so far.');
     // Nothing changed: no new comment, however many runs.
@@ -512,7 +512,7 @@ describe('with the map in a comment', () => {
 
   it.each([
     ['edited in place, stays above the note', '', 'in the comment above', [false, true]],
-    ['reposted with bump_comment, goes below it', 'bump_comment: true\n', 'in the comment below', [true, false]],
+    ['reposted with bump, goes below it', '  bump: true\n', 'in the comment below', [true, false]],
   ] as const)('a stale note points to the map comment: %s', async (_name, extra, words, isNoteFirst) => {
     const pull = singlePull();
     inComments();

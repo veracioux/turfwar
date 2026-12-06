@@ -18,41 +18,17 @@ export interface ThemedImage {
   dark: string;
 }
 
-export interface Placement {
-  /** Where in the description, or null for not there. */
-  description: 'top' | 'bottom' | null;
-  comment: boolean;
-}
-
-const PLACES = ['pr:top', 'pr:bottom', 'comment'] as const;
-
-/** `placement:` as a list (or one string) of `pr:top`, `pr:bottom` and `comment`; a warning when malformed. */
-export function parsePlacement(value: unknown): Placement | string {
-  const places = typeof value === 'string' ? [value] : value;
-  const usage = 'placement must list pr:top or pr:bottom, comment, or both: e.g. [pr:bottom, comment]';
-  if (!Array.isArray(places) || places.length === 0) return usage;
-  if (!places.every((place): place is (typeof PLACES)[number] => (PLACES as readonly unknown[]).includes(place))) return usage;
-  if (places.includes('pr:top') && places.includes('pr:bottom')) return 'placement takes pr:top or pr:bottom, not both';
-  return {
-    description: places.includes('pr:top') ? 'top' : places.includes('pr:bottom') ? 'bottom' : null,
-    comment: places.includes('comment'),
-  };
-}
-
 export interface Config {
   /** Which owner groups get a `needs:<name>` label while they owe a review. */
   labels: LabelMode;
   labelPrefix: string;
+  /** The map in the pull request's description, at its top or bottom. */
+  prDescription: { enabled: boolean; placement: 'top' | 'bottom' };
   /**
-   * Where the map goes: at the top or the bottom of the pull request's description, in a comment of
-   * its own (posted anew whenever the map changes, so that it stays the latest comment), or both.
+   * The map in a comment of its own. `bump`: post a changed map anew, deleting the old comment, so
+   * it stays the latest; a new comment notifies everyone watching the pull request, an edit nobody.
    */
-  placement: Placement;
-  /**
-   * Post a changed map comment anew, deleting the old one, so it stays the latest comment. A new
-   * comment notifies everyone watching the pull request; an edit, the default, notifies nobody.
-   */
-  bumpComment: boolean;
+  comment: { enabled: boolean; bump: boolean };
   /** Post a short comment when an owner group's approval goes stale: something GitHub does not show. */
   notes: boolean;
   /** Mention the one person who can still approve an owner group, when there is just one. */
@@ -96,8 +72,8 @@ export function defaultConfig(assetBaseUrl: string | null): Config {
 export const DEFAULT_CONFIG: Config = {
   labels: 'teams',
   labelPrefix: 'needs:',
-  placement: { description: 'bottom', comment: false },
-  bumpComment: false,
+  prDescription: { enabled: true, placement: 'bottom' },
+  comment: { enabled: false, bump: false },
   notes: true,
   mention: true,
   teams: {},
@@ -134,14 +110,31 @@ export function parseConfig(
         else if (value === false) config.labels = 'none';
         else warnings.push('labels must be teams, all or none');
         break;
-      case 'bump_comment':
-        if (typeof value === 'boolean') config.bumpComment = value;
-        else warnings.push('bump_comment must be true or false');
+      case 'pr_description': {
+        if (!isRecord(value)) {
+          warnings.push('pr_description must be a mapping: enabled, placement');
+          break;
+        }
+        const prDescription = { ...config.prDescription };
+        for (const [field, fieldValue] of Object.entries(value)) {
+          if (field === 'enabled' && typeof fieldValue === 'boolean') prDescription.enabled = fieldValue;
+          else if (field === 'placement' && (fieldValue === 'top' || fieldValue === 'bottom')) prDescription.placement = fieldValue;
+          else warnings.push(`pr_description.${field}: expected enabled (true or false) or placement (top or bottom)`);
+        }
+        config.prDescription = prDescription;
         break;
-      case 'placement': {
-        const placement = parsePlacement(value);
-        if (typeof placement === 'string') warnings.push(placement);
-        else config.placement = placement;
+      }
+      case 'comment': {
+        if (!isRecord(value)) {
+          warnings.push('comment must be a mapping: enabled, bump');
+          break;
+        }
+        const comment = { ...config.comment };
+        for (const [field, fieldValue] of Object.entries(value)) {
+          if ((field === 'enabled' || field === 'bump') && typeof fieldValue === 'boolean') comment[field] = fieldValue;
+          else warnings.push(`comment.${field}: expected enabled or bump, true or false`);
+        }
+        config.comment = comment;
         break;
       }
       case 'label_prefix':
@@ -209,6 +202,11 @@ export function parseConfig(
       default:
         warnings.push(`unknown config key ${key}`);
     }
+  }
+  if (!config.prDescription.enabled && !config.comment.enabled) {
+    // The map is also turfwar's memory (the stack, the last statuses): it has to live somewhere.
+    warnings.push('pr_description and comment are both disabled: the map stays in the description');
+    config.prDescription = { ...config.prDescription, enabled: true };
   }
   return { config, warnings };
 }

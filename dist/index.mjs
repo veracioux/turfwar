@@ -7407,21 +7407,6 @@ var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
 // src/config.ts
-var PLACES = ["pr:top", "pr:bottom", "comment"];
-function parsePlacement(value) {
-  const places = typeof value === "string" ? [value] : value;
-  const usage = "placement must list pr:top or pr:bottom, comment, or both: e.g. [pr:bottom, comment]";
-  if (!Array.isArray(places) || places.length === 0)
-    return usage;
-  if (!places.every((place) => PLACES.includes(place)))
-    return usage;
-  if (places.includes("pr:top") && places.includes("pr:bottom"))
-    return "placement takes pr:top or pr:bottom, not both";
-  return {
-    description: places.includes("pr:top") ? "top" : places.includes("pr:bottom") ? "bottom" : null,
-    comment: places.includes("comment")
-  };
-}
 var DEFAULT_GLYPHS = { ok: "\uD83D\uDFE2", groupOk: "✅", part: "\uD83D\uDFE1", stale: "\uD83D\uDFE0", wait: "⚪", merged: "\uD83D\uDFE3" };
 function defaultConfig(assetBaseUrl) {
   if (!assetBaseUrl)
@@ -7445,8 +7430,8 @@ function defaultConfig(assetBaseUrl) {
 var DEFAULT_CONFIG = {
   labels: "teams",
   labelPrefix: "needs:",
-  placement: { description: "bottom", comment: false },
-  bumpComment: false,
+  prDescription: { enabled: true, placement: "bottom" },
+  comment: { enabled: false, bump: false },
   notes: true,
   mention: true,
   teams: {},
@@ -7481,18 +7466,36 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
         else
           warnings.push("labels must be teams, all or none");
         break;
-      case "bump_comment":
-        if (typeof value === "boolean")
-          config.bumpComment = value;
-        else
-          warnings.push("bump_comment must be true or false");
+      case "pr_description": {
+        if (!isRecord(value)) {
+          warnings.push("pr_description must be a mapping: enabled, placement");
+          break;
+        }
+        const prDescription = { ...config.prDescription };
+        for (const [field, fieldValue] of Object.entries(value)) {
+          if (field === "enabled" && typeof fieldValue === "boolean")
+            prDescription.enabled = fieldValue;
+          else if (field === "placement" && (fieldValue === "top" || fieldValue === "bottom"))
+            prDescription.placement = fieldValue;
+          else
+            warnings.push(`pr_description.${field}: expected enabled (true or false) or placement (top or bottom)`);
+        }
+        config.prDescription = prDescription;
         break;
-      case "placement": {
-        const placement = parsePlacement(value);
-        if (typeof placement === "string")
-          warnings.push(placement);
-        else
-          config.placement = placement;
+      }
+      case "comment": {
+        if (!isRecord(value)) {
+          warnings.push("comment must be a mapping: enabled, bump");
+          break;
+        }
+        const comment = { ...config.comment };
+        for (const [field, fieldValue] of Object.entries(value)) {
+          if ((field === "enabled" || field === "bump") && typeof fieldValue === "boolean")
+            comment[field] = fieldValue;
+          else
+            warnings.push(`comment.${field}: expected enabled or bump, true or false`);
+        }
+        config.comment = comment;
         break;
       }
       case "label_prefix":
@@ -7574,6 +7577,10 @@ function parseConfig(text, defaults = DEFAULT_CONFIG) {
       default:
         warnings.push(`unknown config key ${key}`);
     }
+  }
+  if (!config.prDescription.enabled && !config.comment.enabled) {
+    warnings.push("pr_description and comment are both disabled: the map stays in the description");
+    config.prDescription = { ...config.prDescription, enabled: true };
   }
   return { config, warnings };
 }
@@ -8778,14 +8785,14 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
     const { model, config } = models.get(member);
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member);
-    const body = spliceMap(pull.body, mapMarkdown, config.placement.description ?? "bottom");
+    const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
     const outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
     const staleGroups = model.groups.filter((group) => group.kind === "stale");
     if (config.notes && notesFor.has(member) && await previousState(pull) && staleGroups.length > 0) {
       const earlier = (await commentsOf(member)).map((comment) => comment.body).join(`
 `);
       const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
-      const mapIs = config.placement.description ? "in the description" : config.bumpComment || !await mapCommentOf(member) ? "in the comment below" : "in the comment above";
+      const mapIs = config.prDescription.enabled ? "in the description" : config.comment.bump || !await mapCommentOf(member) ? "in the comment below" : "in the comment above";
       if (unnoted.length > 0)
         outcome.noteText = renderNote(model, unnoted, config, mapIs);
     }
@@ -8797,19 +8804,18 @@ async function refreshStack(github, number, open, caches, options, notesFor) {
       try {
         if (outcome.noteText)
           await github.createComment(member, outcome.noteText);
-        const { placement } = config;
-        const wantedBody = placement.description ? body : holdsMap(pull.body) ? removeMap(pull.body ?? "") : pull.body;
+        const wantedBody = config.prDescription.enabled ? body : holdsMap(pull.body) ? removeMap(pull.body ?? "") : pull.body;
         if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
           await github.updatePullBody(member, wantedBody);
           outcome.isMapWritten = true;
         }
         const mapComment = await mapCommentOf(member);
-        if (placement.comment) {
+        if (config.comment.enabled) {
           if (!mapComment) {
             await github.createComment(member, mapMarkdown);
             outcome.isMapWritten = true;
           } else if (differsMeaningfully(mapComment.body, mapMarkdown)) {
-            if (config.bumpComment) {
+            if (config.comment.bump) {
               await github.createComment(member, mapMarkdown);
               await github.deleteComment(mapComment.id);
             } else {

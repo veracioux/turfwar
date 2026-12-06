@@ -66,8 +66,12 @@ labels: teams          # teams | all | none
 label_prefix: "needs:"
 notes: true            # comment when an approval goes stale
 mention: true          # mention the one person who can still approve an owner group
-placement: [pr:bottom]  # pr:top or pr:bottom, and/or comment: where the map goes
-bump_comment: false    # repost a changed map comment so it stays the latest (notifies watchers)
+pr_description:        # the map in the description
+  enabled: true
+  placement: bottom    # top | bottom
+comment:               # the map in a comment of its own (both may be on)
+  enabled: false
+  bump: false          # repost a changed map so it stays the latest comment (notifies watchers)
 teams:                 # members, for tokens that cannot read the org's teams
   "@acme/security": [sam, noor]
 require:               # approvals an owner needs (default 1); pair with a ruleset's required-reviewer rule

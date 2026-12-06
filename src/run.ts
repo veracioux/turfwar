@@ -339,7 +339,7 @@ async function refreshStack(
     const { model, config } = models.get(member) as { model: PrModel; config: Config; fitPath: FitPath };
     const statuses = statusesOf(model);
     const mapMarkdown = maps.get(member) as string;
-    const body = spliceMap(pull.body, mapMarkdown, config.placement.description ?? 'bottom');
+    const body = spliceMap(pull.body, mapMarkdown, config.prDescription.placement);
     const outcome: Outcome = { number: member, isMapWritten: false, labelsAdded: [], labelsRemoved: [], noteText: null, mapMarkdown };
 
     // GitHub's timeline already shows approvals, dismissals and pushes. What it does not show is an
@@ -350,9 +350,9 @@ async function refreshStack(
       const unnoted = staleGroups.filter((group) => !earlier.includes(noteMark(model.headSha, group.key)));
       // The note goes up before the map is written: a map comment that is reposted, or posted for
       // the first time, lands below it; one edited in place stays above.
-      const mapIs = config.placement.description
+      const mapIs = config.prDescription.enabled
         ? 'in the description'
-        : config.bumpComment || !(await mapCommentOf(member))
+        : config.comment.bump || !(await mapCommentOf(member))
           ? 'in the comment below'
           : 'in the comment above';
       if (unnoted.length > 0) outcome.noteText = renderNote(model, unnoted, config, mapIs);
@@ -366,20 +366,19 @@ async function refreshStack(
       try {
         // A note first: in a comment, the map then comes after it.
         if (outcome.noteText) await github.createComment(member, outcome.noteText);
-        const { placement } = config;
         // In the description, or taken out of it when the config moved it away.
-        const wantedBody = placement.description ? body : holdsMap(pull.body) ? removeMap(pull.body ?? '') : pull.body;
+        const wantedBody = config.prDescription.enabled ? body : holdsMap(pull.body) ? removeMap(pull.body ?? '') : pull.body;
         if (wantedBody !== null && differsMeaningfully(pull.body, wantedBody)) {
           await github.updatePullBody(member, wantedBody);
           outcome.isMapWritten = true;
         }
         const mapComment = await mapCommentOf(member);
-        if (placement.comment) {
+        if (config.comment.enabled) {
           if (!mapComment) {
             await github.createComment(member, mapMarkdown);
             outcome.isMapWritten = true;
           } else if (differsMeaningfully(mapComment.body, mapMarkdown)) {
-            if (config.bumpComment) {
+            if (config.comment.bump) {
               // Posted anew so the map is the latest comment; the old one goes once the new one is
               // up, so that a failed delete leaves two maps rather than none.
               await github.createComment(member, mapMarkdown);
