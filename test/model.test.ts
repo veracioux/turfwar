@@ -72,7 +72,17 @@ function pr(overrides: Partial<PrData> = {}): PrData {
 }
 
 const SOLO_CODEOWNERS = parseCodeowners(
-  ['/a/  @dana', '/b/  @acme/solo', '/c/  @acme/pair', '/d/  @acme/security', '/e/  @acme/payments', '/f/  @acme/docs'].join('\n'),
+  [
+    '/a/  @dana',
+    '/b/  @acme/solo',
+    '/c/  @acme/pair',
+    '/d/  @acme/security',
+    '/e/  @acme/payments',
+    '/f/  @acme/docs',
+    '/g/  @dana @acme/solo',
+    '/h/  @Lee @acme/solo',
+    '/i/  @dana @acme/docs',
+  ].join('\n'),
   '.github/CODEOWNERS',
   'main',
 );
@@ -89,16 +99,38 @@ const soleOf = (path: string, reviews: Review[] = [], author = 'pat') =>
 
 describe('the one person who can move a group on', () => {
   it.each([
-    ['a person is the owner', 'a/x', [], 'dana'],
-    ['a team of one', 'b/x', [], 'lee'],
-    ['a team of two with the author in it', 'c/x', [], 'kai'],
-    ['the last member left for a required approval', 'd/x', [review('sam', 'APPROVED', C3)], 'noor'],
-    ['an approval gone stale, with one person who can give it', 'a/x', [review('dana', 'APPROVED', C1)], 'dana'],
-    ['nobody once the group is approved', 'a/x', [review('dana', 'APPROVED', C3)], null],
-    ['nobody when two can', 'e/x', [], null],
-    ['nobody when a team cannot be read', 'f/x', [], null],
-  ] as const)('%s', (_name, path, reviews, expected) => {
-    expect(soleOf(path, [...reviews], 'pat')).toBe(expected);
+    ['a person is the owner', 'a/x', [], 'pat', 'dana'],
+    ['a team of one', 'b/x', [], 'pat', 'lee'],
+    ['a team of two with the author in it', 'c/x', [], 'pat', 'kai'],
+    ['the author, in another case than the team lists them', 'c/x', [], 'PAT', 'kai'],
+    ['the last member left for a required approval', 'd/x', [review('sam', 'APPROVED', C3)], 'pat', 'noor'],
+    ['the last member left, whose login GitHub cased differently', 'd/x', [review('SAM', 'APPROVED', C3)], 'pat', 'noor'],
+    ['the one whose approval went stale, when the other still counts', 'd/x', [review('sam', 'APPROVED', C1), review('noor', 'APPROVED', C3)], 'pat', 'sam'],
+    ['an approval gone stale, with one person who can give it', 'a/x', [review('dana', 'APPROVED', C1)], 'pat', 'dana'],
+    ['one who asked for changes is still the one to approve', 'a/x', [review('dana', 'CHANGES_REQUESTED', C3)], 'pat', 'dana'],
+    ['a person listed beside the team they are in counts once', 'h/x', [], 'pat', 'Lee'],
+    ['nobody once the group is approved', 'a/x', [review('dana', 'APPROVED', C3)], 'pat', null],
+    ['nobody when two can', 'e/x', [], 'pat', null],
+    ['nobody when a person and a team of someone else can', 'g/x', [], 'pat', null],
+    ['nobody when a team cannot be read', 'f/x', [], 'pat', null],
+    ['nobody when a team beside the person cannot be read', 'i/x', [], 'pat', null],
+    ['nobody when the author is the only owner', 'a/x', [], 'dana', null],
+    ['nobody when the author is the team of one', 'b/x', [], 'lee', null],
+  ] as const)('%s', (_name, path, reviews, author, expected) => {
+    expect(soleOf(path, [...reviews], author)).toBe(expected);
+  });
+
+  it('names the one left beside a stale approver it does not know as a member', async () => {
+    const { describeGroup, userHtml } = await import('../src/render.js');
+    // max approved for the team, but the team's member list (lee) does not have him.
+    const view = buildModel(
+      pr({ author: 'pat', files: [{ path: 'b/x', additions: 1, deletions: 0 }], reviews: [review('max', 'APPROVED', C1, ['@acme/solo'])] }),
+      SOLO_CODEOWNERS,
+      SOLO_SETTINGS,
+    ).groups[0];
+    expect(view?.kind).toBe('stale');
+    expect(view?.soleReviewer).toBe('lee');
+    expect(describeGroup(view as NonNullable<typeof view>, { mention: true, user: userHtml })).toBe('<code>@max</code> approved at HEAD~2 · again from @lee');
   });
 
   it('never counts the author as a reviewer', () => {

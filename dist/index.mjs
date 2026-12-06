@@ -7808,9 +7808,14 @@ function buildModel(data, codeowners, settings) {
       } : null
     }));
     const author = data.author?.toLowerCase();
-    const reviewers = [
-      ...new Set(owners.flatMap((owner) => owner.kind === "user" ? [owner.login] : owner.kind === "team" ? [...settings.membersOf(lower(codeownerKey(owner))) ?? []] : []))
-    ].filter((login) => login.toLowerCase() !== author);
+    const byLogin = new Map;
+    for (const owner of owners) {
+      const logins = owner.kind === "user" ? [owner.login] : owner.kind === "team" ? settings.membersOf(lower(codeownerKey(owner))) ?? [] : [];
+      for (const login of logins)
+        if (!byLogin.has(lower(login)))
+          byLogin.set(lower(login), login);
+    }
+    const reviewers = [...byLogin.values()].filter((login) => login.toLowerCase() !== author);
     const unknownTeams = owners.filter((owner) => owner.kind === "team" && settings.membersOf(lower(codeownerKey(owner))) === null).map(codeownerKey);
     views.push({
       key,

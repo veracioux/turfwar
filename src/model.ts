@@ -215,17 +215,14 @@ export function buildModel(data: PrData, codeowners: CodeownersFile | null, sett
     }));
 
     const author = data.author?.toLowerCase();
-    const reviewers = [
-      ...new Set(
-        owners.flatMap((owner) =>
-          owner.kind === 'user'
-            ? [owner.login]
-            : owner.kind === 'team'
-              ? [...(settings.membersOf(lower(codeownerKey(owner))) ?? [])]
-              : [],
-        ),
-      ),
-    ].filter((login) => login.toLowerCase() !== author);
+    // Logins are case-insensitive: `@Lee` in CODEOWNERS and `lee` in a team are one person, named
+    // as first listed.
+    const byLogin = new Map<string, string>();
+    for (const owner of owners) {
+      const logins = owner.kind === 'user' ? [owner.login] : owner.kind === 'team' ? (settings.membersOf(lower(codeownerKey(owner))) ?? []) : [];
+      for (const login of logins) if (!byLogin.has(lower(login))) byLogin.set(lower(login), login);
+    }
+    const reviewers = [...byLogin.values()].filter((login) => login.toLowerCase() !== author);
     const unknownTeams = owners
       .filter((owner) => owner.kind === 'team' && settings.membersOf(lower(codeownerKey(owner))) === null)
       .map(codeownerKey);
