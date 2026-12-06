@@ -7687,7 +7687,7 @@ function relativeRef(sha, head, commits) {
     return "HEAD";
   const index = commits.indexOf(sha);
   if (index === -1)
-    return `${sha.slice(0, 7)} (before a force-push)`;
+    return sha.slice(0, 7);
   return `HEAD~${commits.length - 1 - index}`;
 }
 function eligible(review, owners, settings) {
@@ -7811,18 +7811,6 @@ function ordinal(position) {
     return `${position}th`;
   const suffix = ["th", "st", "nd", "rd"][position % 10] ?? "th";
   return `${position}${position % 10 > 3 ? "th" : suffix}`;
-}
-function nextToLand(entries) {
-  const index = entries.findIndex((entry) => entry.state === "open");
-  const entry = entries[index];
-  if (!entry)
-    return null;
-  return {
-    entry,
-    position: index + 1,
-    blockers: Object.entries(entry.statuses).filter(([, status]) => status.kind !== "ok").map(([key, status]) => ({ key, status })),
-    above: entries.filter((other, otherIndex) => otherIndex > index && other.state === "open").length
-  };
 }
 function stackRows(entries) {
   const rows = [];
@@ -8039,53 +8027,6 @@ function headDrawing(input) {
   };
   return both(draw, inStack ? `Code-owner review map · head ${model.headSha.slice(0, 7)}` : `Code-owner review map · ${summaryOf(model)}`);
 }
-function landingDrawing(input) {
-  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
-  if (!entries)
-    return null;
-  const label = (entry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
-  const landing = nextToLand(entries);
-  const blockerWords = landing ? landing.blockers.map(({ key, status }) => key.split(" ").join(" or ") + (status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "")).join(", ") : "";
-  const draw = (theme) => {
-    const text = TEXT[theme];
-    const palette = PALETTE[theme];
-    const width = MAP_WIDTH;
-    const parts = [flow([textPiece("Stack", { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
-    const y = 26;
-    const pieces = [];
-    for (const entry of entries.filter((candidate) => candidate.state === "merged")) {
-      const words = `${label(entry)} merged`;
-      pieces.push(pillPiece((x, top) => {
-        const pillWidth = Math.ceil(textWidth(words, 12, { bold: true })) + 18;
-        return {
-          width: pillWidth,
-          svg: `<g transform="translate(${x} ${top})"><rect x="0" y="0" width="${pillWidth}" height="20" rx="10" fill="${palette.merged}"/><text x="9" y="14.2" font-family="${SANS}" font-size="12" font-weight="600" fill="#ffffff" textLength="${pillWidth - 18}" lengthAdjust="spacing">${escapeXml(words)}</text></g>`
-        };
-      }, 8));
-    }
-    if (landing) {
-      const { entry, blockers, above } = landing;
-      pieces.push(textPiece("Next to land:", { size: 14, fill: text.fg, bold: true }, 8));
-      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }, 8));
-      if (blockers.length === 0)
-        pieces.push(pillPiece((x, top) => pill("ready to merge", "ok", "approved", theme, { x, y: top })));
-      else {
-        const iconKind = levelOf(entry.statuses) === "part" ? "partly-approved" : "needs-review";
-        pieces.push(pillPiece((x, top) => pill(`needs review from ${blockerWords}`, "neutral", iconKind, theme, { x, y: top })));
-      }
-      if (above > 0)
-        pieces.push(textPiece(`${plural(above, "PR")} stacked on it`, { size: 13, fill: text.muted }, 8));
-    } else {
-      pieces.push(textPiece("Every pull request in the stack has merged.", { size: 14, fill: text.fg }, 8));
-    }
-    const landingLine = flow(pieces, 0, width, y, 26);
-    parts.push(landingLine.svg);
-    return svgDocument(width, landingLine.bottom + 4, "Next to land", parts.join(""));
-  };
-  const merged = entries.filter((entry) => entry.state === "merged").map(label);
-  const alt = (merged.length ? `Stack. Merged: ${merged.join(", ")}. ` : "Stack. ") + (landing ? `Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ", ready to merge"}.` : "Every pull request in the stack has merged.");
-  return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
-}
 function stackDrawing(input) {
   const { model } = input;
   const entries = input.stack && input.stack.length > 1 ? input.stack : null;
@@ -8096,8 +8037,8 @@ function stackDrawing(input) {
     const text = TEXT[theme];
     const palette = PALETTE[theme];
     const width = MAP_WIDTH;
-    const parts = [];
-    let y = 0;
+    const parts = [flow([textPiece("Stack", { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
+    let y = 30;
     const ownerKeys = stackRows(entries);
     const ownerWidth = Math.max(170, ...ownerKeys.map((key) => Math.ceil(textWidth(key.split(" ").join(" or "), 13, { mono: true })) + 28));
     const columnWidth = (width - ownerWidth) / entries.length;
@@ -8164,7 +8105,8 @@ function stackDrawing(input) {
     return svgDocument(width, y + 2, "Stack", parts.join(""));
   };
   const position = entries.findIndex((entry) => entry.number === model.number);
-  return both(draw, `Owners by pull request in the stack. This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
+  const merged = entries.filter((entry) => entry.state === "merged").map(label);
+  return both(draw, `Stack: owners by pull request.${merged.length ? ` Merged: ${merged.join(", ")}.` : ""} This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
 }
 var ROW_WIDTH = 700;
 function rowDrawing(group, who) {
@@ -8308,9 +8250,9 @@ function describeGroup(group, { mention = false } = {}) {
   switch (group.kind) {
     case "ok": {
       const latestFresh = fresh[fresh.length - 1];
-      const at = !latestFresh || latestFresh.approvedAt === "HEAD" ? "at HEAD" : latestFresh.isCarried ? "before a force-push" : `at ${latestFresh.approvedAt}, untouched since`;
+      const at = !latestFresh || latestFresh.approvedAt === "HEAD" ? " at HEAD" : latestFresh.isCarried ? "" : ` at ${latestFresh.approvedAt}, untouched since`;
       const approvers = allOf(fresh.map((approval) => approval.user));
-      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers} ${at}`;
+      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers}${at}`;
     }
     case "part": {
       const more = `${group.need - group.have} more`;
@@ -8320,7 +8262,7 @@ function describeGroup(group, { mention = false } = {}) {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval)
         return "approval is out of date";
-      const approved = latestApproval.approvedAt.includes("force-push") ? `${name(latestApproval.user)} approved before a force-push` : `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
+      const approved = `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
       return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
     default:
@@ -8357,8 +8299,8 @@ function fileLine(file, model, context) {
   }
   return line;
 }
-function lineCounts(additions, deletions, gap = " ") {
-  return `$\\color{#2da44e}{\\textsf{+${additions}}}$${gap}$\\color{#e5534b}{\\textsf{−${deletions}}}$`;
+function lineCounts(additions, deletions) {
+  return `$\\color{#2da44e}{\\textsf{+${additions}}}$ $\\color{#e5534b}{\\textsf{−${deletions}}}$`;
 }
 function groupsTable(model, context) {
   const { config } = context;
@@ -8369,7 +8311,7 @@ function groupsTable(model, context) {
     const count = group.files.length;
     const status = [statusPill2(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(" or ");
-    const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;·&nbsp;${lineCounts(additions, deletions, "&nbsp;")}`;
+    const size = `${count}&nbsp;file${count === 1 ? "" : "s"}&nbsp;· ${lineCounts(additions, deletions)}`;
     const facts = [escapeHtml(describeGroup(group, { mention: config.mention }))];
     if (group.changesRequestedBy.length > 0)
       facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(", "))}`);
@@ -8389,20 +8331,6 @@ function stackSection(model, entries, context) {
   const titleAttribute = (entry) => entry.title.replace(/["|]/g, (char) => char === '"' ? "'" : "/");
   const link = (entry) => `[${label(entry)}](${pullUrl(context, entry.number)} "${titleAttribute(entry)}")`;
   const lines = ["#### Stack", ""];
-  const landing = nextToLand(entries);
-  if (landing) {
-    const { entry, blockers, above } = landing;
-    const level = levelOf(entry.statuses);
-    const state = blockers.length === 0 ? `${glyph(config, "ok")} ready to merge` : `${glyph(config, LEVEL_KIND2[level])} needs review from ${blockers.map(({ key, status }) => {
-      const owners = ownerKeyHtml(key);
-      const note = status.kind === "stale" ? " (stale)" : status.kind === "part" ? ` (${status.have} of ${status.need})` : "";
-      return owners + note;
-    }).join(", ")}`;
-    const stacked = above > 0 ? ` · ${above} PR${above === 1 ? "" : "s"} stacked on it` : "";
-    lines.push(`**Next to land:** ${link(entry)} ${escapeHtml(entry.title)} · ${state}${stacked}`, "");
-  } else {
-    lines.push(`${glyph(config, "ok")} Every pull request in the stack has merged.`, "");
-  }
   const header = entries.map((entry) => {
     const mark = entry.state === "merged" ? glyph(config, "merged") : glyph(config, LEVEL_KIND2[levelOf(entry.statuses)]);
     const text = `${mark} ${link(entry)}`;
@@ -8433,11 +8361,6 @@ function renderMapImage(model, state, context, images) {
   const inline = 'height="20" align="absmiddle"';
   const diffUrl = (change) => change.isInBranch ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}` : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
   const lines = [START_MARKER, picture(headDrawing(input), wide)];
-  const landing = landingDrawing(input);
-  if (landing) {
-    const drawn = picture(landing.drawing, wide);
-    lines.push("", landing.number ? `<a href="${pullUrl(context, landing.number)}">${drawn}</a>` : drawn);
-  }
   const stack = stackDrawing(input);
   if (stack)
     lines.push("", picture(stack, wide));

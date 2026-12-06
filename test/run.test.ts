@@ -355,8 +355,7 @@ describe('a stack', () => {
     expect(core.body?.match(/\(this PR\)/g)).toHaveLength(1);
     expect(wiring.body).toContain('#### This PR · 2nd (#102)');
     expect(wiring.body).not.toContain('also changed in');
-    expect(core.body).toContain('**Next to land:** [1st (#101)]');
-    expect(core.body).toContain('needs review from <samp><span>@</span>acme/platform</samp>, <samp><span>@</span>acme/security</samp> · 2 PRs stacked on it');
+    expect(core.body).not.toContain('Next to land');
   });
 
   it('a restack that leaves a file alone keeps its approval; the amended file goes stale', async () => {
@@ -375,9 +374,10 @@ describe('a stack', () => {
     await refresh(github, [101], OPTIONS);
 
     expect(readState(core.body)?.statuses['@acme/platform']?.kind).toBe('stale');
-    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since c100000 (before a force-push)`);
+    expect(core.body).toContain(`<a href="https://github.com/acme/shop/compare/${sha('c1')}..${sha('c2')}">changed</a> since c100000`);
     expect(readState(wiring.body)?.statuses['@acme/payments']?.kind).toBe('ok');
-    expect(wiring.body).toContain('approved by kim before a force-push<');
+    expect(wiring.body).toContain('approved by kim<');
+    expect(wiring.body).not.toContain('force-push');
     expect(core.body).not.toContain('[!NOTE]');
   });
 
@@ -401,7 +401,7 @@ describe('a stack', () => {
     expect(note?.kind === 'comment' && note.body).toContain(`<!-- turfwar:note ${sha('c2')} @acme/platform -->`);
   });
 
-  it('a merged pull request keeps its place, and the next one is up', async () => {
+  it('a merged pull request keeps its place in the grid', async () => {
     const { core, wiring } = stackOfThree();
     for (const [pull, user, commit] of [
       [core, 'ravi', sha('c1')],
@@ -410,7 +410,6 @@ describe('a stack', () => {
     ] as const)
       pull.reviews.push({ user, state: 'APPROVED', commitId: commit, submittedAt: at(), onBehalfOf: [] });
     await refresh(github, [101], OPTIONS);
-    expect(core.body).toContain('🟢 ready to merge');
     expect(core.body).toContain('> [!TIP]\n> Every owner group has approved the current head.');
     expect(core.body).toContain('#### This PR · 1st (#101)\n\n');
 
@@ -424,11 +423,10 @@ describe('a stack', () => {
     expect(wiring.body).not.toContain('· merged |');
     // A group's approval is the outline thumb; the solid one means a whole pull request.
     expect(wiring.body).toContain('| <samp><span>@</span>acme/platform</samp> | ✅ | — | — |');
-    expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
     // Drawn, the map says the same in its alt text.
     await refresh(github, [102], { ...OPTIONS, imageBranch: 'turfwar-images' });
-    expect(wiring.body).toContain('<a href="https://github.com/acme/shop/pull/102"><picture>');
-    expect(wiring.body).toContain('alt="Stack. Merged: 1st (#101). Next to land: 2nd (#102) Wire it into checkout,');
+    expect(wiring.body).toContain('alt="Stack: owners by pull request. Merged: 1st (#101). This PR · 2nd (#102)');
+    expect(wiring.body).not.toContain('Next to land');
   });
 });
 

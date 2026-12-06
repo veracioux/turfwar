@@ -130,7 +130,7 @@ const lower = (value: string) => value.toLowerCase();
 export function relativeRef(sha: string, head: string, commits: readonly string[]): string {
   if (sha === head) return 'HEAD';
   const index = commits.indexOf(sha);
-  if (index === -1) return `${sha.slice(0, 7)} (before a force-push)`;
+  if (index === -1) return sha.slice(0, 7);
   return `HEAD~${commits.length - 1 - index}`;
 }
 
@@ -293,27 +293,6 @@ export function ordinal(position: number): string {
   if (tens >= 11 && tens <= 13) return `${position}th`;
   const suffix = ['th', 'st', 'nd', 'rd'][position % 10] ?? 'th';
   return `${position}${position % 10 > 3 ? 'th' : suffix}`;
-}
-
-export interface NextToLand {
-  entry: StackEntry;
-  position: number;
-  blockers: { key: string; status: GroupStatus }[];
-  above: number;
-}
-
-export function nextToLand(entries: readonly StackEntry[]): NextToLand | null {
-  const index = entries.findIndex((entry) => entry.state === 'open');
-  const entry = entries[index];
-  if (!entry) return null;
-  return {
-    entry,
-    position: index + 1,
-    blockers: Object.entries(entry.statuses)
-      .filter(([, status]) => status.kind !== 'ok')
-      .map(([key, status]) => ({ key, status })),
-    above: entries.filter((other, otherIndex) => otherIndex > index && other.state === 'open').length,
-  };
 }
 
 /** The grid's rows: every owner group in the stack, in the order they first appear bottom to top. */

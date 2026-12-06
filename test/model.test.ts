@@ -7,7 +7,6 @@ import {
   type Settings,
   buildModel,
   levelOf,
-  nextToLand,
   ordinal,
   relativeRef,
   transitions,
@@ -252,7 +251,7 @@ describe('relativeRef', () => {
     [C3, 'HEAD'],
     [C2, 'HEAD~1'],
     [C1, 'HEAD~2'],
-    [GONE, 'fffffff (before a force-push)'],
+    [GONE, 'fffffff'],
   ])('%s → %s', (sha, expected) => {
     expect(relativeRef(sha, C3, [C1, C2, C3])).toBe(expected);
   });
@@ -286,18 +285,6 @@ describe('stacks', () => {
     expect(levelOf({ a: wait })).toBe('none');
   });
 
-  it('names the lowest open pull request, what blocks it, and how many sit on it', () => {
-    const next = nextToLand([
-      { number: 1, title: 'one', state: 'merged', statuses: {} },
-      { number: 2, title: 'two', state: 'open', statuses: { a: { kind: 'ok', have: 1, need: 1 }, b: { kind: 'part', have: 1, need: 2 } } },
-      { number: 3, title: 'three', state: 'open', statuses: {} },
-    ]);
-    expect(next?.entry.number).toBe(2);
-    expect(next?.position).toBe(2);
-    expect(next?.blockers).toEqual([{ key: 'b', status: { kind: 'part', have: 1, need: 2 } }]);
-    expect(next?.above).toBe(1);
-    expect(nextToLand([{ number: 1, title: 'one', state: 'merged', statuses: {} }])).toBeNull();
-  });
 });
 
 describe('transitions', () => {

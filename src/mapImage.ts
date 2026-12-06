@@ -25,7 +25,7 @@ import {
   textWidth,
 } from './drawing.js';
 import type { FileLabel } from './render.js';
-import { type GroupView, type Kind, type Level, type PrModel, type StackEntry, levelOf, nextToLand, ordinal, stackRows } from './model.js';
+import { type GroupView, type Kind, type Level, type PrModel, type StackEntry, levelOf, ordinal, stackRows } from './model.js';
 
 export const MAP_WIDTH = 760;
 
@@ -193,63 +193,6 @@ export function headDrawing(input: MapImageInput): Drawing {
   return both(draw, inStack ? `Code-owner review map · head ${model.headSha.slice(0, 7)}` : `Code-owner review map · ${summaryOf(model)}`);
 }
 
-/**
- * "Stack" and the next pull request to land, with what holds it: its own picture, which the map
- * wraps in a link to that pull request.
- */
-export function landingDrawing(input: MapImageInput): { drawing: Drawing; number: number | null } | null {
-  const entries = input.stack && input.stack.length > 1 ? input.stack : null;
-  if (!entries) return null;
-  const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
-  const landing = nextToLand(entries);
-  const blockerWords = landing
-    ? landing.blockers
-        .map(({ key, status }) => key.split(' ').join(' or ') + (status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : ''))
-        .join(', ')
-    : '';
-  const draw = (theme: Theme) => {
-    const text = TEXT[theme];
-    const palette = PALETTE[theme];
-    const width = MAP_WIDTH;
-    const parts: string[] = [flow([textPiece('Stack', { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
-    const y = 26;
-    const pieces: Piece[] = [];
-    for (const entry of entries.filter((candidate) => candidate.state === 'merged')) {
-      const words = `${label(entry)} merged`;
-      pieces.push(
-        pillPiece((x, top) => {
-          const pillWidth = Math.ceil(textWidth(words, 12, { bold: true })) + 18;
-          return {
-            width: pillWidth,
-            svg: `<g transform="translate(${x} ${top})"><rect x="0" y="0" width="${pillWidth}" height="20" rx="10" fill="${palette.merged}"/><text x="9" y="14.2" font-family="${SANS}" font-size="12" font-weight="600" fill="#ffffff" textLength="${pillWidth - 18}" lengthAdjust="spacing">${escapeXml(words)}</text></g>`,
-          };
-        }, 8),
-      );
-    }
-    if (landing) {
-      const { entry, blockers, above } = landing;
-      pieces.push(textPiece('Next to land:', { size: 14, fill: text.fg, bold: true }, 8));
-      pieces.push(textPiece(`${label(entry)} ${entry.title}`, { size: 14, fill: palette.accent }, 8));
-      if (blockers.length === 0) pieces.push(pillPiece((x, top) => pill('ready to merge', 'ok', 'approved', theme, { x, y: top })));
-      else {
-        const iconKind: IconKind = levelOf(entry.statuses) === 'part' ? 'partly-approved' : 'needs-review';
-        pieces.push(pillPiece((x, top) => pill(`needs review from ${blockerWords}`, 'neutral', iconKind, theme, { x, y: top })));
-      }
-      if (above > 0) pieces.push(textPiece(`${plural(above, 'PR')} stacked on it`, { size: 13, fill: text.muted }, 8));
-    } else {
-      pieces.push(textPiece('Every pull request in the stack has merged.', { size: 14, fill: text.fg }, 8));
-    }
-    const landingLine = flow(pieces, 0, width, y, 26);
-    parts.push(landingLine.svg);
-    return svgDocument(width, landingLine.bottom + 4, 'Next to land', parts.join(''));
-  };
-  const merged = entries.filter((entry) => entry.state === 'merged').map(label);
-  const alt = (merged.length ? `Stack. Merged: ${merged.join(', ')}. ` : 'Stack. ') + (landing
-    ? `Next to land: ${label(landing.entry)} ${landing.entry.title}${landing.blockers.length ? `, needs review from ${blockerWords}` : ', ready to merge'}.`
-    : 'Every pull request in the stack has merged.');
-  return { drawing: both(draw, alt), number: landing?.entry.number ?? null };
-}
-
 /** The stack's owner × pull request grid, the legend, then "This PR" and its summary. */
 export function stackDrawing(input: MapImageInput): Drawing | null {
   const { model } = input;
@@ -261,8 +204,8 @@ export function stackDrawing(input: MapImageInput): Drawing | null {
     const text = TEXT[theme];
     const palette = PALETTE[theme];
     const width = MAP_WIDTH;
-    const parts: string[] = [];
-    let y = 0;
+    const parts: string[] = [flow([textPiece('Stack', { size: 14, fill: text.fg, bold: true })], 0, width, 0, 22).svg];
+    let y = 30;
 
     const ownerKeys = stackRows(entries);
     const ownerWidth = Math.max(170, ...ownerKeys.map((key) => Math.ceil(textWidth(key.split(' ').join(' or '), 13, { mono: true })) + 28));
@@ -338,7 +281,8 @@ export function stackDrawing(input: MapImageInput): Drawing | null {
     return svgDocument(width, y + 2, 'Stack', parts.join(''));
   };
   const position = entries.findIndex((entry) => entry.number === model.number);
-  return both(draw, `Owners by pull request in the stack. This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
+  const merged = entries.filter((entry) => entry.state === 'merged').map(label);
+  return both(draw, `Stack: owners by pull request.${merged.length ? ` Merged: ${merged.join(', ')}.` : ''} This PR · ${ordinal(position + 1)} (#${model.number}): ${summaryOf(model)}.`);
 }
 
 /** The width an owner group's headline is drawn at: it sits in a table cell, after a disclosure marker. */

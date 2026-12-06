@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Config, GlyphName, ThemedImage } from './config.js';
 import type { ImageSink } from './images.js';
 import { type PathLabel, fishSegment, fitPathLabel } from './pathLabel.js';
-import { type Drawing, MAP_WIDTH, fileDrawing, footDrawing, headDrawing, landingDrawing, pillDrawing, rowDrawing, stackDrawing } from './mapImage.js';
+import { type Drawing, MAP_WIDTH, fileDrawing, footDrawing, headDrawing, pillDrawing, rowDrawing, stackDrawing } from './mapImage.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -17,7 +17,6 @@ import {
   type PrModel,
   type StackEntry,
   levelOf,
-  nextToLand,
   ordinal,
   stackRows,
 } from './model.js';
@@ -173,12 +172,12 @@ export function describeGroup(group: GroupView, { mention = false }: { mention?:
     case 'ok': {
       const latestFresh = fresh[fresh.length - 1];
       const at = !latestFresh || latestFresh.approvedAt === 'HEAD'
-        ? 'at HEAD'
+        ? ' at HEAD'
         : latestFresh.isCarried
-          ? 'before a force-push'
-          : `at ${latestFresh.approvedAt}, untouched since`;
+          ? ''
+          : ` at ${latestFresh.approvedAt}, untouched since`;
       const approvers = allOf(fresh.map((approval) => approval.user));
-      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers} ${at}`;
+      return group.need > 1 ? `approved by ${approvers}` : `approved by ${approvers}${at}`;
     }
     case 'part': {
       // `sam approved · 1 more from noor`: who is in, and how many more from whom.
@@ -188,9 +187,7 @@ export function describeGroup(group: GroupView, { mention = false }: { mention?:
     case 'stale': {
       const latestApproval = group.approvals[group.approvals.length - 1];
       if (!latestApproval) return 'approval is out of date';
-      const approved = latestApproval.approvedAt.includes('force-push')
-        ? `${name(latestApproval.user)} approved before a force-push`
-        : `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
+      const approved = `${name(latestApproval.user)} approved at ${latestApproval.approvedAt}`;
       // The one who can approve again is someone else: name them too.
       return mention && sole && sole.toLowerCase() !== latestApproval.user.toLowerCase() ? `${approved} · again from ${name(sole)}` : approved;
     }
@@ -246,8 +243,8 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
  * `+N −M` in the diff's green and red. GitHub's Markdown keeps no colour but its math's: `\color`
  * inside `$…$`. One colour for both themes, picked to read on either.
  */
-export function lineCounts(additions: number, deletions: number, gap = ' '): string {
-  return `$\\color{#2da44e}{\\textsf{+${additions}}}$${gap}$\\color{#e5534b}{\\textsf{−${deletions}}}$`;
+export function lineCounts(additions: number, deletions: number): string {
+  return `$\\color{#2da44e}{\\textsf{+${additions}}}$ $\\color{#e5534b}{\\textsf{−${deletions}}}$`;
 }
 
 function groupsTable(model: PrModel, context: RenderContext): string {
@@ -259,7 +256,8 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const count = group.files.length;
     const status = [statusPill(config, group.kind)];
     const owners = group.owners.map((owner) => `<b>${ownerHtml(owner)}</b>`).join(' or ');
-    const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;${lineCounts(additions, deletions, '&nbsp;')}`;
+    // GitHub's math needs plain spaces around it: `&nbsp;$…$` stays source.
+    const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;· ${lineCounts(additions, deletions)}`;
     const facts = [escapeHtml(describeGroup(group, { mention: config.mention }))];
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
     const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
@@ -284,26 +282,6 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   const titleAttribute = (entry: StackEntry) => entry.title.replace(/["|]/g, (char) => (char === '"' ? "'" : '/'));
   const link = (entry: StackEntry) => `[${label(entry)}](${pullUrl(context, entry.number)} "${titleAttribute(entry)}")`;
   const lines = ['#### Stack', ''];
-
-  const landing = nextToLand(entries);
-  if (landing) {
-    const { entry, blockers, above } = landing;
-    const level = levelOf(entry.statuses);
-    const state =
-      blockers.length === 0
-        ? `${glyph(config, 'ok')} ready to merge`
-        : `${glyph(config, LEVEL_KIND[level])} needs review from ${blockers
-            .map(({ key, status }) => {
-              const owners = ownerKeyHtml(key);
-              const note = status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : '';
-              return owners + note;
-            })
-            .join(', ')}`;
-    const stacked = above > 0 ? ` · ${above} PR${above === 1 ? '' : 's'} stacked on it` : '';
-    lines.push(`**Next to land:** ${link(entry)} ${escapeHtml(entry.title)} · ${state}${stacked}`, '');
-  } else {
-    lines.push(`${glyph(config, 'ok')} Every pull request in the stack has merged.`, '');
-  }
 
   const header = entries.map((entry) => {
     const mark = entry.state === 'merged' ? glyph(config, 'merged') : glyph(config, LEVEL_KIND[levelOf(entry.statuses)]);
@@ -349,11 +327,6 @@ function renderMapImage(model: PrModel, state: MapState, context: RenderContext,
       : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
 
   const lines = [START_MARKER, picture(headDrawing(input), wide)];
-  const landing = landingDrawing(input);
-  if (landing) {
-    const drawn = picture(landing.drawing, wide);
-    lines.push('', landing.number ? `<a href="${pullUrl(context, landing.number)}">${drawn}</a>` : drawn);
-  }
   const stack = stackDrawing(input);
   if (stack) lines.push('', picture(stack, wide));
 
