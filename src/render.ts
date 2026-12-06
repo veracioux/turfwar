@@ -6,8 +6,8 @@
  */
 import { createHash } from 'node:crypto';
 import type { Config, GlyphName, ThemedImage } from './config.js';
-import { type IconKind, type Tone, pillSvg, rowSvg } from './drawing.js';
 import type { ImageSink } from './images.js';
+import { MAP_WIDTH, mapAltText, mapSvg } from './mapImage.js';
 import {
   type GroupStatus,
   type GroupView,
@@ -48,8 +48,8 @@ export interface RenderContext {
   stack: readonly StackEntry[] | null;
   now: Date;
   /**
-   * Where generated images go, when the action may publish them: owner rows, and the pills whose
-   * words change, drawn as the mockup draws them. Without one, the map is Markdown alone.
+   * Where generated images go, when the action may publish them: the whole map is then one drawing
+   * of the design, its links beside it. Without one, the map is Markdown alone.
    */
   images?: ImageSink | null;
 }
@@ -164,21 +164,12 @@ function fileLine(file: GroupView['files'][number], model: PrModel, context: Ren
       ? `${pullUrl(context, model.number)}/files/${sha}..${model.headSha}`
       : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${sha}..${model.headSha}`;
     const counts = stats ? `+${stats.additions} −${stats.deletions}` : null;
-    if (context.images) {
-      // A picture cannot hold a link: the counts after the pill do, or a word when a force-push left none.
-      const words = `changed since ${by} approved at ${since}`;
-      line += ` · ${drawnPill(context.images, words, 'warn', 'stale')} ${link(diff, counts ?? 'diff')}`;
-    } else {
-      // The change itself links to its diff: the line counts, or the word when a force-push left none.
-      const changed = counts ? 'changed' : link(diff, 'changed');
-      line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
-      if (counts) line += `: ${link(diff, counts)}`;
-    }
+    // The change itself links to its diff: the line counts, or the word when a force-push left none.
+    const changed = counts ? 'changed' : link(diff, 'changed');
+    line += ` · ${glyph(config, 'stale')} ${changed} since ${escapeHtml(by)} approved at ${escapeHtml(since)}`;
+    if (counts) line += `: ${link(diff, counts)}`;
   }
-  if (file.unresolvedThreads > 0) {
-    const words = `${file.unresolvedThreads} unresolved`;
-    line += ` · ${context.images ? drawnPill(context.images, words, 'warn', 'comment') : `💬 ${words}`}`;
-  }
+  if (file.unresolvedThreads > 0) line += ` · 💬 ${file.unresolvedThreads} unresolved`;
   return line;
 }
 
@@ -199,17 +190,7 @@ function groupsTable(model: PrModel, context: RenderContext): string {
     const size = `${count}&nbsp;file${count === 1 ? '' : 's'}&nbsp;·&nbsp;+${additions}&nbsp;−${deletions}`;
     const facts = [escapeHtml(describeGroup(group))];
     if (group.changesRequestedBy.length > 0) facts.push(`changes requested by ${escapeHtml(group.changesRequestedBy.join(', '))}`);
-    const markdownHeadline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
-    const headline = context.images
-      ? drawnRow(context.images, {
-          kind: group.kind,
-          owners: group.owners,
-          fileCount: count,
-          additions,
-          deletions,
-          who: [describeGroup(group), ...(group.changesRequestedBy.length ? [`changes requested by ${group.changesRequestedBy.join(', ')}`] : [])].join(' · '),
-        })
-      : markdownHeadline;
+    const headline = `${[...status, owners].join('&nbsp;')} · ${size} · ${facts.join(' · ')}`;
 
     const summary = count === 1 ? '1 file' : `${count} files`;
     const files = group.files.map((file) => fileLine(file, model, context)).join('<br>');
@@ -225,22 +206,6 @@ function groupsTable(model: PrModel, context: RenderContext): string {
   return rows.join('\n');
 }
 
-/** A pill whose words change, drawn for both themes and published with the map. */
-function drawnPill(images: ImageSink, words: string, tone: Tone, iconKind: IconKind): string {
-  return images.picture(
-    pillSvg(words, tone, iconKind, 'light'),
-    pillSvg(words, tone, iconKind, 'dark'),
-    words,
-    'height="20" align="absmiddle"',
-  );
-}
-
-/** An owner group's headline as the mockup draws it, for both themes. */
-function drawnRow(images: ImageSink, row: Parameters<typeof rowSvg>[0]): string {
-  const alt = `${KIND_LABEL[row.kind]} · ${row.owners.join(' or ')} · ${row.fileCount} file${row.fileCount === 1 ? '' : 's'} · +${row.additions} −${row.deletions} · ${row.who}`;
-  return images.picture(rowSvg(row, 'light'), rowSvg(row, 'dark'), alt);
-}
-
 function stackSection(model: PrModel, entries: readonly StackEntry[], context: RenderContext): string {
   const { config } = context;
   const label = (entry: StackEntry) => `${ordinal(entries.indexOf(entry) + 1)} (#${entry.number})`;
@@ -252,14 +217,8 @@ function stackSection(model: PrModel, entries: readonly StackEntry[], context: R
   if (landing) {
     const { entry, blockers, above } = landing;
     const level = levelOf(entry.statuses);
-    const plainBlockers = blockers
-      .map(({ key, status }) => key.split(' ').join(' or ') + (status.kind === 'stale' ? ' (stale)' : status.kind === 'part' ? ` (${status.have} of ${status.need})` : ''))
-      .join(', ');
-    const state = context.images
-      ? blockers.length === 0
-        ? drawnPill(context.images, 'ready to merge', 'ok', 'approved')
-        : drawnPill(context.images, `needs review from ${plainBlockers}`, 'neutral', level === 'part' ? 'partly-approved' : 'needs-review')
-      : blockers.length === 0
+    const state =
+      blockers.length === 0
         ? `${glyph(config, 'ok')} ready to merge`
         : `${glyph(config, LEVEL_KIND[level])} needs review from ${blockers
             .map(({ key, status }) => {
@@ -301,7 +260,53 @@ function encodeState(state: MapState): string {
   return JSON.stringify(state).replace(/--/g, '-\\u002d');
 }
 
+/**
+ * The map as one drawing, light and dark, linked to the Files tab; the caption with the time; and,
+ * collapsed, every link the drawing cannot hold.
+ */
+function renderMapImage(model: PrModel, state: MapState, context: RenderContext, images: ImageSink): string {
+  const input = { model, stack: context.stack, describe: describeGroup };
+  const picture = images.picture(mapSvg(input, 'light'), mapSvg(input, 'dark'), mapAltText(input), `width="${MAP_WIDTH}"`);
+  const links: string[] = [];
+  const entries = context.stack && context.stack.length > 1 ? context.stack : null;
+  if (entries) {
+    const stackLinks = entries.map(
+      (entry, index) => `[${ordinal(index + 1)} (#${entry.number})](${pullUrl(context, entry.number)} "${entry.title.replace(/"/g, "'")}")`,
+    );
+    links.push(`- Stack: ${stackLinks.join(' · ')}`);
+  }
+  for (const group of model.groups) {
+    const files = group.files.map((file) => {
+      let fileLink = `[\`${file.path}\`](${fileUrl(context, model.number, file.path)})`;
+      const change = file.changeSinceApproval;
+      if (change) {
+        const diff = change.isInBranch
+          ? `${pullUrl(context, model.number)}/files/${change.sha}..${model.headSha}`
+          : `${context.serverUrl}/${context.owner}/${context.repo}/compare/${change.sha}..${model.headSha}`;
+        fileLink += ` ([${change.stats ? `+${change.stats.additions} −${change.stats.deletions}` : 'changes'} since the approval](${diff}))`;
+      }
+      return fileLink;
+    });
+    links.push(`- ${ownerKeyHtml(group.key)}: ${files.join(', ')}`);
+  }
+  return [
+    START_MARKER,
+    `<a href="${pullUrl(context, model.number)}/files">${picture}</a>`,
+    '',
+    `<sub>last updated ${formatTime(context.now)} by turfwar · head \`${shortSha(model.headSha)}\`</sub>`,
+    '',
+    '<details><summary>Links</summary>',
+    '',
+    ...links,
+    '',
+    '</details>',
+    `<!-- turfwar:state ${encodeState(state)} -->`,
+    END_MARKER,
+  ].join('\n');
+}
+
 export function renderMap(model: PrModel, state: MapState, context: RenderContext): string {
+  if (context.images) return renderMapImage(model, state, context, context.images);
   const { config } = context;
   const groupCount = model.groups.length;
   const countOf = (kind: Kind) => model.groups.filter((group) => group.kind === kind).length;

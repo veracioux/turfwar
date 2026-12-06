@@ -187,6 +187,12 @@ function glyphBefore(body: string | null | undefined, kind: 'ok' | 'part' | 'sta
 }
 const labels = (pull: Pull) => pull.labels.map((label) => label.name).sort();
 
+/** Whether a pull request's map names it as next to land: in the Markdown, or (image mode) in its state. */
+function isNextToLand(pull: Pull, number: number): boolean {
+  if (!IMAGE_BRANCH) return pull.body?.includes(`**Next to land:** [2nd (#${number})]`) ?? false;
+  return pull.body?.includes(`Next to land: 2nd (#${number})`) ?? false;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 async function main(): Promise<void> {
@@ -354,7 +360,7 @@ jobs:
     expectThat('every map lists the stack bottom first', [corePull, wiringPull, docsPull].every((pull) => JSON.stringify(readState(pull?.body ?? null)?.stack) === JSON.stringify([core, wiring, docs])));
     expectThat(`#${core}: @${USER} needs review`, status(coreState, `@${USER}`)?.kind === 'wait');
     expectThat(`#${core}: ${TEAM} needs review, 2 required`, status(coreState, TEAM)?.kind === 'wait' && status(coreState, TEAM)?.need === 2);
-    expectThat(`#${core}: marked as the current column`, (corePull?.body ?? '').includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") (this PR)`), corePull?.body ?? '');
+    if (!IMAGE_BRANCH) expectThat(`#${core}: marked as the current column`, (corePull?.body ?? '').includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core") (this PR)`), corePull?.body ?? '');
     expectThat(`#${wiring}: ${GHOST} owns the runbook`, status(readState(wiringPull?.body ?? null), GHOST)?.kind === 'wait');
     expectThat(`#${core}: labels for every owner that owes a review`, JSON.stringify(labels(corePull as Pull)) === JSON.stringify([`needs:${USER}`, 'needs:security']), JSON.stringify(labels(corePull as Pull)));
     expectThat('the author text is kept above the map', corePull?.body?.startsWith('Opened by a turfwar e2e run.') ?? false);
@@ -371,7 +377,8 @@ jobs:
     const notes = await comments(core);
     expectThat(`#${core}: no comment for an approval`, notes.length === 0, String(notes.length));
     const wiringPull = await getPull(wiring);
-    expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
+    if (IMAGE_BRANCH) expectThat(`#${wiring}: the map is a picture, its links beside it`, /<picture>[\s\S]*<summary>Links<\/summary>/.test(wiringPull.body ?? ''), wiringPull.body ?? '');
+    else expectThat(`#${wiring}: the stack grid shows #${core} partly approved`, glyphBefore(wiringPull.body, 'part', `[1st (#${core})]`), wiringPull.body ?? '');
   }
 
   console.log(`\n3. ${USER} approves #${wiring}`);
@@ -398,7 +405,7 @@ jobs:
   await until(`#${core} stale for @${USER}`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'stale');
   {
     const corePull = await getPull(core);
-    expectThat(`#${core}: bucket.go marked as changed since the approval`, /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/.test(corePull.body ?? ''), corePull.body ?? '');
+    expectThat(`#${core}: bucket.go marked as changed since the approval`, (IMAGE_BRANCH ? /pkg\/ratelimit\/bucket\.go`\]\([^)]*\) \(\[changes since the approval\]/ : /pkg\/ratelimit\/bucket\.go<\/samp>.*changed(?:<\/a>)? since .* approved at [0-9a-f]{7} \(before a force-push\)/).test(corePull.body ?? ''), corePull.body ?? '');
     expectThat(`#${core}: ${TEAM} still 1 of 2 (redis.yaml untouched)`, status(readState(corePull.body), TEAM)?.kind === 'part');
     expectThat(`#${core}: needs:${USER} label back`, labels(corePull).includes(`needs:${USER}`));
     const staleNotes = await comments(core);
@@ -420,30 +427,39 @@ jobs:
   console.log(`\n6. ${USER} approves #${core} again; the config drops the second required approval`);
   await api(`/repos/${FULL}/pulls/${core}/reviews`, { method: 'POST', body: { event: 'APPROVE', body: 'Re-checked bucket.go.' } });
   await until(`#${core} approved again`, async () => status(readState((await getPull(core)).body), `@${USER}`)?.kind === 'ok');
-  expectThat(`#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`, /turfwar-sandbox\/security(<\/samp>)? \(1 of 2\)/.test((await getPull(wiring)).body ?? '') ?? false);
+  expectThat(
+    `#${wiring}: next to land is #${core}, waiting on ${TEAM} (1 of 2)`,
+    IMAGE_BRANCH
+      ? JSON.stringify(status(readState((await getPull(core)).body), TEAM)) === JSON.stringify({ kind: 'part', have: 1, need: 2 })
+      : /turfwar-sandbox\/security(<\/samp>)? \(1 of 2\)/.test((await getPull(wiring)).body ?? ''),
+  );
   git(['checkout', '-q', 'main']);
   write('.github/turfwar.yml', config(1));
   commit('One security approval is enough');
   push('main:main');
   await dispatch('turfwar.yml', { pr: 'all' });
-  await until(`#${core} ready to merge`, async () => (await getPull(wiring)).body?.includes('ready to merge') ?? false);
+  await until(`#${core} ready to merge`, async () =>
+    IMAGE_BRANCH
+      ? Object.values(readState((await getPull(core)).body)?.statuses ?? {}).every((s) => s.kind === 'ok')
+      : ((await getPull(wiring)).body?.includes('ready to merge') ?? false),
+  );
   expectThat(`#${core}: every group approved`, Object.values(readState((await getPull(core)).body)?.statuses ?? {}).every((s) => s.kind === 'ok'));
   expectThat(`#${core}: no needs: labels left`, labels(await getPull(core)).length === 0);
 
   console.log(`\n7. #${core} lands; GitHub retargets #${wiring} to main`);
   await api(`/repos/${FULL}/pulls/${core}/merge`, { method: 'PUT', body: { merge_method: 'merge' } });
   try {
-    await until(`#${wiring} retargeted and refreshed`, async () => (await getPull(wiring)).body?.includes(`**Next to land:** [2nd (#${wiring})]`) ?? false, 3);
+    await until(`#${wiring} retargeted and refreshed`, async () => isNextToLand(await getPull(wiring), wiring), 3);
     expectThat('the retarget alone refreshed the stack', true);
   } catch {
     expectThat('the retarget alone refreshed the stack', false, 'no refresh after the base change; dispatching one');
     await dispatch('turfwar.yml', { pr: 'all' });
-    await until(`#${wiring} refreshed`, async () => (await getPull(wiring)).body?.includes(`**Next to land:** [2nd (#${wiring})]`) ?? false);
+    await until(`#${wiring} refreshed`, async () => isNextToLand(await getPull(wiring), wiring));
   }
   {
     const wiringPull = await getPull(wiring);
     expectThat(`#${wiring}: base is main`, wiringPull.base.ref === 'main');
-    expectThat(`#${wiring}: #${core} stays in the grid as merged`, glyphBefore(wiringPull.body, 'merged', `[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core")`), wiringPull.body ?? '');
+    expectThat(`#${wiring}: #${core} stays in the grid as merged`, IMAGE_BRANCH ? (readState(wiringPull.body)?.stack ?? []).includes(core) && wiringPull.body?.includes(`[1st (#${core})](https://github.com/${FULL}/pull/${core}`) === true : glyphBefore(wiringPull.body, 'merged', `[1st (#${core})](https://github.com/${FULL}/pull/${core} "Token bucket core")`), wiringPull.body ?? '');
     expectThat(`#${docs}: still in the stack`, JSON.stringify(readState((await getPull(docs)).body)?.stack) === JSON.stringify([core, wiring, docs]));
   }
 

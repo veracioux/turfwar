@@ -168,17 +168,22 @@ describe('with an image branch', () => {
   const IMAGES = { ...OPTIONS, imageBranch: 'turfwar-images' };
   const RAW = 'https://github.com/acme/shop/raw/turfwar-images/';
 
-  it('draws the rows and changing pills, publishes them, and only then writes the description', async () => {
+  it('draws the whole map, publishes it, and only then writes the description, with the links beside it', async () => {
     const pull = singlePull();
     pull.unresolvedByPath = { 'pkg/bucket.go': 1 };
     await refresh(github, [10], IMAGES);
     const files = github.filesOn('turfwar-images');
     const linked = [...(pull.body ?? '').matchAll(/turfwar-images\/([0-9a-f]+\.svg)/g)].map((match) => match[1] as string);
-    expect(linked.length).toBeGreaterThan(0);
+    expect(linked).toHaveLength(2);
     for (const name of linked) expect(files.has(name)).toBe(true);
-    expect(pull.body).toContain(`<picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
-    expect(pull.body).toContain('alt="Needs review · @acme/payments · 1 file · +18 −6 · needs review from kim or luis"');
-    expect(pull.body).toContain('alt="1 unresolved"');
+    expect(pull.body).toContain(`<a href="https://github.com/acme/shop/pull/10/files"><picture><source media="(prefers-color-scheme: dark)" srcset="${RAW}`);
+    expect(pull.body).toContain('alt="Code-owner review map. @acme/payments: needs review from kim or luis;');
+    const light = files.get(linked[1] as string) as string;
+    for (const word of ['Code-owner review map', '@acme/payments', 'services/checkout/handler.go', '1 unresolved', 'Needs review'])
+      expect(light).toContain(word);
+    expect(pull.body).toContain('<details><summary>Links</summary>');
+    expect(pull.body).toContain('- <samp><span>@</span>acme/payments</samp>: [`services/checkout/handler.go`](https://github.com/acme/shop/pull/10/files#diff-');
+    expect(pull.body).toMatch(/last updated 2026-12-06 12:00 UTC by turfwar/);
     const order = github.writes.map((write) => write.kind);
     expect(order.indexOf('branch')).toBeLessThan(order.indexOf('body'));
     // The branch starts with no history of its own.
@@ -331,6 +336,9 @@ describe('a stack', () => {
     // A group's approval is the outline thumb; the solid one means a whole pull request.
     expect(wiring.body).toContain('| <samp><span>@</span>acme/platform</samp> | ✅ | — | — |');
     expect(wiring.body).toContain('**Next to land:** [2nd (#102)]');
+    // Drawn, the map says the same in its alt text.
+    await refresh(github, [102], { ...OPTIONS, imageBranch: 'turfwar-images' });
+    expect(wiring.body).toContain('alt="Code-owner review map. Next to land: 2nd (#102) Wire it into checkout.');
   });
 });
 
